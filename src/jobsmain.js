@@ -350,6 +350,10 @@ function register({ ipcMain, HANDLERS, BIZ, claudeFull, getAgents }) {
     if (/\.(txt|csv)$/i.test(name)) return buf.toString('utf8');
     return '';
   }
+  const ELI_LOOP = `
+
+YOU HAVE TOOLS NOW: the job's folder is your working directory. Before you answer something the files can settle (what an email or comment sheet says, which revision is on file, what a drawing shows), look: Glob / Grep / Read the files, render_drawing / zoom a drawing. Do not guess what a file says. Keep it quick: look only at what the question needs.
+Your FINAL reply is the same JSON as always: {"reply":"...","actions":[...]}. You never change files yourself: changes go through the actions.`;
   async function jobChat({ jobId, text = '', skills, files: attached = [], agent = null }) {
     const job = jobOf(jobId), t = String(text || '').trim(); const who = agent ? agent.name || agent.id : 'Eli', aid = agent ? agent.id : '';
     if (!t && !(attached || []).length) throw new Error('Say something to ' + who);
@@ -363,7 +367,20 @@ function register({ ipcMain, HANDLERS, BIZ, claudeFull, getAgents }) {
     let nextIssue = null; try { if (job.folder) { const oi = desk.load(jobId).openIssue; nextIssue = oi && oi.path && fs.existsSync(oi.path) ? { n: oi.n, previous: { n: oi.n - 1 }, open: true } : BIZ.projects.nextIssueDir(job.folder); } } catch {}
     const ctx = E.context({ job, overview: ov, desk: desk.load(jobId), files, history: hist0.slice(0, -1), nextIssue, needNg: ov.needNg });
     const R = runs.start({ kind: 'chat', who, jobId, no: 'CHAT' }); let r;   // shows as working while thinking
-    try { r = await claudeFull({ system: agent ? L.system(agent) : E.SYSTEM, who: agent ? agent.id : 'email', skills, maxTokens: agent ? 6000 : 4000, messages: [{ role: 'user', content: [{ type: 'text', text: `${ctx}\n\n${agent ? 'THEY SAY NOW' : 'TOM SAYS NOW'}: ${t || '(see the attachment)'}` }, ...pics] }], run: R.id }); runs.finish(R.id); } catch (e) { runs.finish(R.id, { ok: false, error: String(e && e.message || e) }); throw e; }
+    const AR = require('./agentrun');
+    const userContent = [{ type: 'text', text: `${ctx}\n\n${agent ? 'THEY SAY NOW' : 'TOM SAYS NOW'}: ${t || '(see the attachment)'}` }, ...pics];
+    try {
+      // Eli as an agent: he can open the job's files and look at its drawings before he answers; his reply and actions are the same JSON
+      if (!agent && AR.isOn('email') && job.folder && fs.existsSync(job.folder)) {
+        try {
+          const S = await AR.sdk(), AT = require('./agenttools'), workDir = AR.workDir('eli');
+          const tools = AT.toolsFor({ jobDir: job.folder, workDir }, S).filter(x => ['render_drawing', 'zoom', 'find_entities'].includes(x.name));
+          const a = await AR.run({ who: 'email', name: 'Eli', system: E.SYSTEM + ELI_LOOP, prompt: userContent, jobDir: job.folder, workDir, tools, skills, run: R.id, maxTurns: 25 });
+          r = { text: a.text };
+        } catch (e) { if (runs.aborted(R.id) || !AR.cannotStart(e)) throw e; r = null; }
+      }
+      if (!r) r = await claudeFull({ system: agent ? L.system(agent) : E.SYSTEM, who: agent ? agent.id : 'email', skills, maxTokens: agent ? 6000 : 4000, messages: [{ role: 'user', content: userContent }], run: R.id });
+      runs.finish(R.id); } catch (e) { runs.finish(R.id, { ok: false, error: String(e && e.message || e) }); throw e; }
     let out; try { out = require('./dxfmaker').parseReply(r.text); } catch { out = { reply: String(r.text || '').trim(), actions: [] }; }
     const reply = String(out.reply || '').trim() || `(${who} said nothing)`;
     const doers = { issueSent: () => { const d = desk.load(jobId); if (!d.openIssue) throw new Error('No issue is being built on this job.'); const n = d.openIssue.n; d.openIssue.sent = true; closeIssue(jobId, d, `Tom told ${who} it was sent`); return { n }; }, revUp: (a) => revUpOrRevise({ jobId, no: a.no, to: a.to || '', status: a.status || '', people: a.people || null }), revise: (a) => revise({ jobId, no: a.no, comments: a.note || '', status: a.status || '' }), comment: (a) => desk.addComments(jobId, [{ doc: a.no, comment: a.text, by: agent ? who : 'Tom' }]), make: (a) => { const d = jobOf(jobId).drawings.find(x => x.no === a.no), k = d ? kindOf(d) : {}, own = d ? sourceFor(d, jobFiles(jobId)) : {}; if (d && (k.agent === 'Wren' || k.agent === 'Lex') && (own.docx || own.xlsx) && !/scratch|rewrite|again from/i.test(a.note || '')) throw new Error(`${a.no} is already on file (${(own.docx || own.xlsx).split('/').pop()}): revise or rev it up instead; it is written again from scratch only when asked to rewrite it`); return make({ jobId, no: a.no, people: a.people && Object.values(a.people).some(Boolean) ? a.people : null, note: a.note || '' }); }, rows: () => overview(jobId).rows, docRequest: (a) => docRequest({ jobId, submittedBy: a.submittedBy || '', nos: a.nos || null }), plot: (a) => plotIssue({ jobId, files: a.files || null }),

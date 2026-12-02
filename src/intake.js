@@ -563,8 +563,7 @@ EARTHING tasks: size every protective / earth conductor the drawing needs (MET t
   // ---------- Dex makes a DXF ----------
   const runs = require('./runs');
   // which agents work as a loop with tools (agentrun.js) rather than one call: Settings > agentLoop { dex: true, ... }; Dex on by default
-  const LOOP_DEFAULT = ['dex'];
-  const agentOn = (id) => { try { const a = (loadSettings() || {}).agentLoop || {}; return a[id] != null ? !!a[id] : LOOP_DEFAULT.includes(id); } catch { return false; } };
+  const agentOn = (id) => require('./agentrun').isOn(id);
 
   const DEX_LOOP = `
 
@@ -781,7 +780,7 @@ FINAL REPLY: JSON only, nothing else: {"final":"<file name of the DXF to issue, 
     // Dex as a working agent (on unless switched off in Settings): reads, draws, looks at the result, checks it and fixes it before handing over
     if (agentOn('dex') && job && job.folder && fs.existsSync(job.folder)) try { return await dexAgent({ job, request, kind, askedKind, answers, revision, drawingNumber, drawn, checked, approved, run, content, system: dxfmaker.SYSTEM + (job ? '\n\n' + BIZ.contextFor(job.id, 'Dex') : '') + library.promptBlock('dex'), pdfs, sheetsRead, notesRead, workbooks, finish, skills });
     } catch (e) {   // the agent could not start on this PC (the Claude Code program missing or blocked): Dex draws the old way, in one go, and says so
-      if (runs.aborted(run) || e.question || !/spawn|ENOENT|EACCES|executable|Claude Code (process|native binary)|exited with code|not set up|requires either Git for Windows|PowerShell/i.test(String(e && e.message || e))) throw e;
+      if (runs.aborted(run) || e.question || !require('./agentrun').cannotStart(e)) throw e;
       BIZ.log({ who: 'Dex', action: 'Could not work as an agent (drew in one go instead)', jobId: job.id, detail: String(e.message || e).slice(0, 300) });
       agentNote = `Dex could not work as an agent on this PC, so he drew it in one go without looking at it: ${String(e.message || e).slice(0, 300)}`;
     }

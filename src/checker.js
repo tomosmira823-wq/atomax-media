@@ -483,4 +483,4 @@ function renderText(r) {
   return lines.join('\n');
 }
 
-module.exports = { contentBlock, STANDARD_SKILL, runCheck, readXlsx, readCsv, normKey, compare, kindOf, renderText, parseJson, sheetsAsText };
+module.exports = { headline, contentBlock, STANDARD_SKILL, runCheck, readXlsx, readCsv, normKey, compare, kindOf, renderText, parseJson, sheetsAsText };

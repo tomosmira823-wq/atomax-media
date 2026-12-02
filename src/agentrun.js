@@ -126,4 +126,13 @@ async function run({ who, name = who, system, prompt, jobDir, workDir, readDirs 
   return { text, steps, tokensIn: tIn, tokensOut: tOut, costUsd: usd, turns: result ? result.num_turns : turn, subtype: result && result.subtype, ms: Date.now() - t0, skills: plug.names };
 }
 
-module.exports = { init, run, sdk, binaryPath, skillsPlugin, guard, describe };
+// which agents work as a loop with tools rather than one call: Settings agentLoop { dex: false, ... } switches one back to one go
+const LOOP_DEFAULT = ['dex', 'cal', 'word', 'excel', 'email'];   // word = Wren, excel = Lex, email = Eli
+function isOn(id) { if (!DEPS) return false; try { const a = (DEPS.loadSettings() || {}).agentLoop || {}; return a[id] != null ? !!a[id] : LOOP_DEFAULT.includes(id); } catch { return false; } }
+// the agent could not start on this PC (the Claude Code program missing or blocked): the caller does it the old way and says so
+const cannotStart = (e) => /spawn|ENOENT|EACCES|executable|Claude Code (process|native binary)|exited with code|not set up|requires either Git for Windows|PowerShell/i.test(String(e && e.message || e));
+
+// a new work folder for one run, in the app's own data folder
+const workDir = (name) => path.join(DEPS ? DEPS.userDir : require('os').tmpdir(), 'agent-work', `${slug(name)}-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`);
+
+module.exports = { workDir, isOn, cannotStart, LOOP_DEFAULT, init, run, sdk, binaryPath, skillsPlugin, guard, describe };

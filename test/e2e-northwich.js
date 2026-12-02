@@ -17,7 +17,7 @@ const call = (ch, args) => { const h = HANDLERS[ch]; if (!h) throw new Error('no
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'amo-e2e-')), USER = path.join(TMP, 'user'), PROJECTS = path.join(TMP, 'Projects'), TPL = path.join(TMP, 'Template Project Directory');
 fs.mkdirSync(USER, { recursive: true }); fs.mkdirSync(PROJECTS, { recursive: true });
 { const t = JSON.parse(fs.readFileSync(path.join(FX, 'template', 'tree.json'), 'utf8')); for (const d of t.dirs) fs.mkdirSync(path.join(TPL, d), { recursive: true }); for (const f of t.files) { fs.mkdirSync(path.dirname(path.join(TPL, f)), { recursive: true }); fs.writeFileSync(path.join(TPL, f), 'x'); } }
-const settings = { projectRoots: [PROJECTS], jobsFolder: PROJECTS, templateDir: TPL, anthropicKey: 'sk-test', agentLoop: { dex: !!process.env.DEX_AGENT } };   // DEX_AGENT=1: Dex works as an agent with tools (agentrun.js) against a stand-in API
+const settings = { projectRoots: [PROJECTS], jobsFolder: PROJECTS, templateDir: TPL, anthropicKey: 'sk-test', agentLoop: Object.fromEntries(['dex', 'cal', 'word', 'excel', 'email'].map(k => [k, !!process.env.DEX_AGENT])) };   // DEX_AGENT=1: Dex works as an agent with tools (agentrun.js) against a stand-in API
 const loadSettings = () => settings, saveSettings = (s) => Object.assign(settings, s);
 
 // --- the modules, wired as main.js wires them
@@ -67,6 +67,24 @@ const step = (name, fn) => { try { const r = fn(); if (r && r.then) return r.the
     const madeOf = (body) => { for (const m of body.messages || []) for (const c of Array.isArray(m.content) ? m.content : []) if (c.type === 'tool_result') { const t = JSON.stringify(c.content), mm = t.match(/Made ([^ ]+\.dxf)/); if (mm) return mm[1]; } return ''; };
     global.__agentTurns = [];
     const m = await require('./mock-messages').start((body) => {
+      const sysText = JSON.stringify(body.system || '');
+      if (/document controller at Atomax-UK/.test(sysText)) {   // Eli the agent: looks in the job folder once, then the reply the test queued
+        const n = (body.messages || []).filter(x => x.role === 'assistant').length;
+        if (n === 0) { global.__chatAsked = (body.messages[0].content || []).map(c => c.text || '').join('\n'); return [{ type: 'tool_use', name: 'Glob', input: { pattern: '**/*.pdf' } }]; }
+        global.__eliLooked = (global.__eliLooked || 0) + 1;
+        return [{ type: 'text', text: JSON.stringify(global.__chat || { reply: 'Right you are.', actions: [] }) }];
+      }
+      if (/You are (Wren|Lex)/.test(sysText)) {   // Wren / Lex the agents: the same replies the one-shot test queues, played through the tools
+        const n = (body.messages || []).filter(x => x.role === 'assistant').length, firstText = (body.messages[0].content || []).map(c => c.text || '').join('\n');
+        if (n === 0) { global.__o365Asked = firstText; const q = global.__o365 || []; const nx = q.shift(); try { global.__officeItem = typeof nx === 'function' ? JSON.parse(nx(firstText)) : (nx || { say: 'Nothing to add.' }); } catch (e) { global.__officeItem = { say: 'MOCK THREW: ' + e.message }; } global.__officeStep = 0; }
+        const it = global.__officeItem || {}, tname = /You are Wren/.test(sysText) ? 'write_document' : 'write_workbook';
+        if (it.analysis && !it.__ran) { it.__ran = true; return [{ type: 'tool_use', name: 'mcp__atomax__run_analysis', input: { code: it.analysis.code } }]; }
+        if (it.__ran && !it.__next) { const q = global.__o365 || []; const nx = q.shift(); it.__next = typeof nx === "function" ? JSON.parse(nx(firstText + "\nTHE APP RAN YOUR ANALYSIS. RESULTS:\n" + JSON.stringify(body.messages).replace(/\\n/g, "\n"))) : (nx || {}); Object.assign(it, { document: it.__next.document, workbook: it.__next.workbook, say: it.__next.say || it.say }); }
+        const spec = it.document || it.workbook;
+        if (spec && !it.__wrote) { it.__wrote = true; return [{ type: 'tool_use', name: 'mcp__atomax__' + tname, input: it.document ? { document: it.document } : { workbook: it.workbook } }]; }
+        global.__officeSeen = (global.__officeSeen || 0) + 1;
+        return [{ type: 'text', text: JSON.stringify({ say: it.say || 'Done.', still_wrong: [] }) }];
+      }
       if (global.__dexMode === 'edit') {   // the edit route: the drawing on file is edited, not redrawn
         const first = JSON.stringify(body.messages[0]), n = (body.messages || []).filter(x => x.role === 'assistant').length, cur = (first.match(/THE CURRENT DRAWING ON FILE: ([^,\\]+?\.dxf)/) || [])[1] || '', saved = (JSON.stringify(body.messages).match(/Saved ([^ ]+\.dxf)/) || [])[1] || '';
         global.__editSeen = global.__editSeen || cur;
@@ -576,7 +594,7 @@ const step = (name, fn) => { try { const r = fn(); if (r && r.then) return r.the
     const V = desk.load(job.id); assert.strictEqual(V.rfis.length, 25, 'the register\'s 24 RFIs and the new one'); assert.ok(V.rfisBefore.some(r => /BESS make and model/.test(r.q)), 'the job\'s own kept aside');
     return '9 made';
   });
-  await step('365 room: a turn that dies lands in the chat as a message, and nothing is left pending', async () => {
+  if (!process.env.DEX_AGENT) await step('365 room: a turn that dies lands in the chat as a message, and nothing is left pending', async () => {   // the one-shot path's failure handling
     global.__o365 = [() => { throw new Error('the model fell over'); }];
     let err = ''; try { await call('o365:chat', { jobId: job2.id, role: 'excel', text: 'a cable list', fresh: true }); } catch (e) { err = e.message; } assert.ok(/fell over/.test(err), err);
     const T = await call('o365:thread', { jobId: job2.id, role: 'excel' }); assert.strictEqual(T.pending, null); assert.ok(T.messages.length === 2 && /Something went wrong and I stopped: .*fell over/.test(T.messages[1].text), JSON.stringify(T.messages));
@@ -598,6 +616,6 @@ const step = (name, fn) => { try { const r = fn(); if (r && r.then) return r.the
     const order = ['X130726-0000-06-72-0008 P02.pdf', 'X130726-0000-06-72-0009 P02.pdf', 'Q24026-EL-02_Multicore_Block_Diagram_V3.0.pdf'].map(n => seen.indexOf('Attached PDF: ' + n)); assert.ok(order[0] > 0 && order[0] < order[2] && order[1] < order[2], 'our drawings read before the client ones: ' + order.join(','));
     assert.ok(/\[document:application\/pdf\]/.test(seen) && /\[image:image\/png\]/.test(seen), 'PDF and image blocks went to Claude');
   });
-  if (global.__mock) { global.__mock.srv.close(); console.log('agent turns served:', global.__agentTurns.length, '| checks seen by the agent:', String(global.__lastChecks || '').slice(0, 300)); }
+  if (global.__mock) { global.__mock.srv.close(); console.log('agent turns served:', global.__agentTurns.length, '| Wren/Lex agent runs:', global.__officeSeen || 0, '| Eli agent chats:', global.__eliLooked || 0, '| checks seen by the agent:', String(global.__lastChecks || '').slice(0, 300)); }
   console.log(process.exitCode ? 'E2E FAILED' : 'e2e northwich ok'); fs.rmSync(TMP, { recursive: true, force: true }); process.exit(process.exitCode || 0);
 })().catch(e => { console.error('E2E ERROR', e); process.exit(1); });

@@ -116,6 +116,58 @@ function register({ ipcMain, claudeFull, BIZ, checker, userDir, projects }) {
   };
 
 
+  // a draft's file in the agent's work folder (never over another)
+  const draftPath = (dir, base, ext) => { fs.mkdirSync(dir, { recursive: true }); const safe = String(base || 'Draft').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Draft'; let p = path.join(dir, safe + ext), i = 2; while (fs.existsSync(p)) p = path.join(dir, `${safe} (${i++})${ext}`); return p; };
+
+  const OFFICE_LOOP = (who, what, tool) => `
+
+HOW YOU WORK NOW (this replaces the instruction above about replying with the ${what} as JSON)
+You have tools. You are working at your desk with the job folder open:
+1. Read what you need. The job's folder is your working directory: Glob and Read its files (drawings, schedules, emails, earlier documents) when the request needs facts that are not in front of you. Open your skills with the Skill tool when one fits (e.g. the Atomax document format).
+2. Numbers from attached data: run_analysis(code) (the same analysis code as above), then use the results by id.
+3. Write it with ${tool}(${what}) — exactly the JSON ${what} you would have replied with. It saves a DRAFT in your work folder and tells you what came out${who === 'Wren' ? ' (and the PDF when this PC has Word: Read it to see the pages)' : ' (a preview of every sheet)'} and the house checks.
+4. LOOK at what came out before you hand over: ${who === 'Wren' ? 'read the PDF pages (or the text it gives back): headings, numbering, tables, figures, the front tables, nothing split badly across pages' : 'go through the preview: headers, every column filled, no duplicates, no TBC where the data exists'}. Fix and write again. At most 5 rounds; then hand over with what is still wrong.
+5. Something missing that only Tom can give: do not write around it. Ask (ask_tom, or reply with just the question).
+FINAL REPLY: JSON only: {"say":"one to four short sentences to Tom","still_wrong":["anything you could not fix"]}. The last ${what} you wrote with ${tool} is the one that is filed.`;
+
+  async function officeAgent({ role, who, what, job, system, content, tables, build, tell, run, skills, thread }) {
+    const AR = require('./agentrun'), AT = require('./agenttools'), OC = require('./officecheck');
+    const S = await AR.sdk(), { tool, z } = S;
+    const workDir = path.join(userDir(), 'agent-work', `${role}-${new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)}`);
+    const tname = role === 'word' ? 'write_document' : 'write_workbook';
+    let results = null, last = null, rounds = 0; const questions = [];
+    const objects = () => Object.fromEntries(Object.entries(tables).map(([k, t]) => [k, DT.objects(t)]));
+    const T = [
+      tool('run_analysis', 'Run analysis code over the attached data tables (function analyse(tables, h) { ... return {facts, tables, charts}; }). Returns the results to use by id.', { code: z.string() }, async (a) => {
+        try { tell(`${who} is running the numbers`); results = AN.run(a.code, objects()); thread.lastResults = results; return { content: [{ type: 'text', text: AN.describe(results).slice(0, 60000) }] }; }
+        catch (e) { return { content: [{ type: 'text', text: 'ERROR: ' + e.message }], isError: true }; }
+      }),
+      tool(tname, `Save the ${what} as a DRAFT in your work folder and see what came out, with the house checks.`, role === 'word' ? { document: z.record(z.string(), z.any()) } : { workbook: z.record(z.string(), z.any()) }, async (a) => {
+        try {
+          const spec = role === 'word' ? a.document : a.workbook; rounds++;
+          tell(`${who} is writing the draft${rounds > 1 ? ' again (round ' + rounds + ')' : ''}`);
+          const out = await build(role === 'word' ? { say: '', document: spec } : { say: '', workbook: spec }, { draftDir: workDir });
+          if (!out.path) return { content: [{ type: 'text', text: `Nothing was saved: the ${what} needs ${role === 'word' ? '"sections"' : '"sheets"'}.` }], isError: true };
+          last = spec;
+          const checks = role === 'word' ? await OC.checkDocx(fs.readFileSync(out.path)) : OC.checkWorkbook(spec);
+          let seen = '';
+          if (role === 'word') seen = out.pdf ? `PDF: ${out.pdf} — Read it to look at the pages.` : `No PDF on this PC. The document's text:\n${(await DT.docxText(fs.readFileSync(out.path))).slice(0, 12000)}`;
+          else seen = (spec.sheets || []).map(sh => `SHEET ${sh.name || ''} (${(sh.rows || []).length} rows)\n${(sh.columns || []).map(c => c.header).join(' | ')}\n${(sh.rows || []).slice(0, 30).map(r => (r || []).join(' | ')).join('\n')}`).join('\n\n');
+          return { content: [{ type: 'text', text: `Draft saved: ${out.path}${out.outline ? '\nOutline:\n' + out.outline.join('\n') : ''}\n${seen}\n\nHOUSE CHECKS: ${checks.length ? '\n' + checks.map(c => '- ' + c).join('\n') : 'nothing found'}\n\nLook at it, fix what is wrong and write it again, or finish with the JSON reply.` }] };
+        } catch (e) { return { content: [{ type: 'text', text: 'ERROR: ' + e.message }], isError: true }; }
+      }),
+      tool('ask_tom', 'Ask Tom something only he can answer. Then finish with the question as your reply.', { question: z.string() }, async (a) => { questions.push(String(a.question)); return { content: [{ type: 'text', text: 'Passed to Tom. Finish now with the question in "say".' }] }; }),
+    ];
+    const prompt = [...content, { type: 'text', text: `JOB FOLDER (your working directory, read only): ${job.folder}\nYOUR WORK FOLDER (drafts go here): ${workDir}\nWork as described: read what you need, write the draft with ${tname}, look at it, fix it, then reply with the JSON.` }];
+    const r = await AR.run({ who: role, name: who, system: system + OFFICE_LOOP(who, what, tname), prompt, jobDir: job.folder, workDir, tools: T, skills, run, maxTurns: 60 });
+    let j = {}; try { const t = String(r.text || ''); j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1)); } catch { j = { say: String(r.text || '').slice(0, 1500) }; }
+    const say = [String(j.say || '').trim(), ...questions.filter(q => !String(j.say || '').includes(q))].filter(Boolean).join(' ');
+    const stillWrong = (Array.isArray(j.still_wrong) ? j.still_wrong : []).map(String).filter(Boolean);
+    const agentInfo = { steps: r.steps.map(x => x.line), turns: r.turns, costUsd: r.costUsd, ms: r.ms, rounds, stillWrong, skillsLoaded: r.skills, workDir };
+    const reply = last && !questions.length ? (role === 'word' ? { say, document: last } : { say, workbook: last }) : { say: say || `${who} did not write anything.` };
+    return { reply, agentInfo, results };
+  }
+
   // ---------- the 365 room chat: Wren and Lex talk to Tom, say what is wrong or missing, and change what they made ----------
   const AN = require('./analysis'), CH = require('./charts');
   const threadsFile = () => path.join(userDir(), 'o365-threads.json');
@@ -173,59 +225,75 @@ ${AN.GUIDE}`;
     const tell = (msg) => { try { runs.stage(run, msg); } catch {} try { const T3 = loadThreads(); if (T3[key] && T3[key].pending) { T3[key].pending.stage = msg; saveThreads(T3); } } catch {} };
 
     const askModel = async (extra) => { const r = await claudeFull({ system, who: role, skills, maxTokens: 16000, messages: [{ role: 'user', content: [...content, ...extra] }], run }); return { reply: parse(r.text), raw: r.text, cut: r.stop === 'max_tokens', stop: r.stop, tokens: `${r.tokensIn || 0} in / ${r.tokensOut || 0} out${r.blocks ? ', blocks ' + Object.entries(r.blocks).map(([k, v]) => k + '×' + v).join(' ') : ''}` }; };
-    tell(`${who} is reading`);
-    let { reply, raw, cut, stop, tokens } = await askModel([]);
-    const norm = (r) => { if (!r || typeof r !== 'object') return null; if (Array.isArray(r.sections)) return { say: r.say || '', document: r }; if (Array.isArray(r.sheets)) return { say: r.say || r.summary || '', workbook: r }; if (r.code && !r.analysis) return { say: r.say || '', analysis: { code: r.code } }; return r; };   // a bare document, workbook or code is taken as that
-    reply = norm(reply);
-    if (!reply) reply = { say: String(raw || '').slice(0, 1500) || `${who} did not answer: the model returned no text (stop reason ${stop || 'none'}, ${tokens}). Try again with fewer or smaller attachments.` };
-    let results = null;
-    // analysis: run the code, feed back an error once, then ask for the document from the results
-    for (let attempt = 0; reply.analysis && reply.analysis.code && attempt < 2; attempt++) {
-      tell(`${who} is running the numbers`);
-      try { results = AN.run(reply.analysis.code, Object.fromEntries(Object.entries(tables).map(([k, t]) => [k, DT.objects(t)]))); } catch (e) {
-        if (attempt === 1) { reply = { say: `${reply.say || ''} The analysis failed twice: ${e.message}`.trim() }; break; }
-        ({ reply, raw, cut } = await askModel([{ type: 'text', text: `THE APP RAN YOUR ANALYSIS AND IT FAILED:\n${e.message}\nFix the code and send the analysis again (JSON only).` }])); reply = norm(reply) || { say: raw.slice(0, 1500) }; continue;
-      }
-      thread.lastResults = results;
-      tell(`${who} is writing from the results`);
-      ({ reply, raw, cut } = await askModel([{ type: 'text', text: `THE APP RAN YOUR ANALYSIS. RESULTS:\n${AN.describe(results)}\n\nNow write the ${what} from these results (JSON only). Refer to tables and figures by id; mention the headline numbers in the text.` }]));
-      reply = norm(reply) || { say: raw.slice(0, 1500) };
-    }
-    const out = { say: String(reply.say || '').trim(), warnings, incomplete: cut };
-    const spec = role === 'word' ? reply.document : reply.workbook;
-    if (spec && (role === 'word' ? Array.isArray(spec.sections) : Array.isArray(spec.sheets))) {
-      const R = thread.lastResults || { facts: {}, tables: [], charts: [] };
-      if (role === 'word') {
-        // computed tables and figures into the document
-        const figDir = path.join(userDir(), 'o365-figures', key.replace(/[^A-Za-z0-9_-]+/g, '_')); fs.mkdirSync(figDir, { recursive: true });
-        const pal = CH.palette(R.charts); let fig = 0; const nodes = [];
-        for (const n of (spec.sections[0] && spec.sections[0].content) || []) {
-          if (n.type === 'table') { const t = R.tables.find(x => x.id === String(n.id)); if (t) nodes.push({ type: 'dataTable', headers: t.headers, rows: t.rows }); else nodes.push({ type: 'paragraph', text: `(table ${n.id} was not in the analysis results)` }); }
-          else if (n.type === 'figure') { const c = R.charts.find(x => x.id === String(n.id)); if (!c) { nodes.push({ type: 'paragraph', text: `(figure ${n.id} was not in the analysis results)` }); continue; } fig++; const png = path.join(figDir, `${c.id.replace(/[^A-Za-z0-9_-]+/g, '_')}.png`); tell(`drawing figure ${fig}`); await CH.toPng(CH.svg(c, pal), png); nodes.push({ type: 'image', path: png, imgType: 'png', width: 620, height: 300, caption: `Figure ${fig}: ${n.caption || c.title}` }); }
-          else nodes.push(n);
+    // the file from a reply's document / workbook: in the job folder, or as a draft in draftDir (no thread or log changes)
+    async function build(reply, { draftDir = '' } = {}) {
+      reply = JSON.parse(JSON.stringify(reply));   // worked on as a copy: a draft must not change the spec the final file is made from
+      const out = { say: String(reply.say || '').trim(), warnings: [...warnings], incomplete: cut };
+      const fileFor = (jid, base, ext, kind) => draftDir ? draftPath(draftDir, base, ext) : outFile(jid, base, ext, kind);   // a draft (the agent trying it out) goes in its work folder
+      const spec = role === 'word' ? reply.document : reply.workbook;
+      if (spec && (role === 'word' ? Array.isArray(spec.sections) : Array.isArray(spec.sheets))) {
+        const R = thread.lastResults || { facts: {}, tables: [], charts: [] };
+        if (role === 'word') {
+          // computed tables and figures into the document
+          const figDir = path.join(userDir(), 'o365-figures', key.replace(/[^A-Za-z0-9_-]+/g, '_')); fs.mkdirSync(figDir, { recursive: true });
+          const pal = CH.palette(R.charts); let fig = 0; const nodes = [];
+          for (const n of (spec.sections[0] && spec.sections[0].content) || []) {
+            if (n.type === 'table') { const t = R.tables.find(x => x.id === String(n.id)); if (t) nodes.push({ type: 'dataTable', headers: t.headers, rows: t.rows }); else nodes.push({ type: 'paragraph', text: `(table ${n.id} was not in the analysis results)` }); }
+            else if (n.type === 'figure') { const c = R.charts.find(x => x.id === String(n.id)); if (!c) { nodes.push({ type: 'paragraph', text: `(figure ${n.id} was not in the analysis results)` }); continue; } fig++; const png = path.join(figDir, `${c.id.replace(/[^A-Za-z0-9_-]+/g, '_')}.png`); tell(`drawing figure ${fig}`); await CH.toPng(CH.svg(c, pal), png); nodes.push({ type: 'image', path: png, imgType: 'png', width: 620, height: 300, caption: `Figure ${fig}: ${n.caption || c.title}` }); }
+            else nodes.push(n);
+          }
+          spec.sections = [{ content: nodes }];
+          const j = job || { number: 'TBC', name: '', client: '', drawings: [] };
+          const num = (row && row.no) || thread.docNumber || (job ? biz.nextDocNumber(d, job) : 'TBC'); thread.docNumber = num;
+          const rev = (row && row.rev) || 'P01', pp = (row && row.people) || {};
+          const cfg = biz.docConfig({ kind: 'report', job: j, docNumber: num, revision: rev, drafted: spec, prepared: pp.drawn || prepared, checked: pp.checked || '', approved: pp.approved || '', description: row ? 'Preliminary - issued for comment' : 'Draft for review' }); cfg.logoPath = LOGO;
+          let file = !draftDir && thread.lastFile && fs.existsSync(thread.lastFile) ? thread.lastFile : fileFor(job && job.id, row ? `${num} ${rev} ${row.title || spec.documentTitle || 'Document'}` : `${num !== 'TBC' ? num + ' ' : ''}${spec.documentTitle || 'Document'} P01 DRAFT`, '.docx');
+          const buf = await Packer.toBuffer(buildAtomaxDoc(cfg));
+          try { fs.writeFileSync(file, buf); } catch { file = fileFor(job && job.id, path.basename(file, '.docx'), '.docx'); fs.writeFileSync(file, buf); }   // open in Word: a new copy beside it
+          out.path = file; out.title = spec.documentTitle || ''; out.docNumber = num; out.figures = fig;
+          out.outline = nodes.filter(n => /^heading/.test(n.type)).map(n => (n.type === 'heading2' ? '   ' : '') + n.text).slice(0, 40);
+          if (process.platform === 'win32' && (draftDir || /\bpdf\b/i.test(thread.messages.map(m => m.text).join(' ')))) { try { tell('Word is making the PDF'); const pdf = file.replace(/\.docx$/i, '.pdf'); await require('./officepdf').toPdf(file, pdf); out.pdf = pdf; } catch (e) { out.say += ` (The PDF did not come out of Word: ${e.message})`; } }
+          if (!draftDir) thread.lastSpec = { documentTitle: spec.documentTitle, projectDetails: spec.projectDetails, sections: [{ content: ((reply.document.sections[0] || {}).content || []) }] }; if (!draftDir) thread.lastFile = file;
+          if (!draftDir) BIZ.log({ who, action: thread.messages.some(m => m.doc) ? 'Changed a document' : 'Wrote a document', jobId: job ? job.id : '', detail: path.basename(file) + (fig ? ` · ${fig} figure${fig === 1 ? '' : 's'}` : '') });
+        } else {
+          const sheets = spec.sheets.map(sh => { if (sh.fromTable) { const t = R.tables.find(x => x.id === String(sh.fromTable)); if (t) return { name: sh.name || t.title || t.id, columns: t.headers.map(h => ({ header: h })), rows: t.rows }; } return sh; }).filter(sh => Array.isArray(sh.rows));
+          let file = !draftDir && thread.lastFile && fs.existsSync(thread.lastFile) ? thread.lastFile : fileFor(job && job.id, row ? `${row.no} ${row.rev || 'P01'} ${row.title || spec.filename || 'Workbook'}` : (spec.filename || (job ? job.number + ' workbook' : 'Workbook')), '.xlsx', /schedule|register|list|index/i.test(text + ' ' + (spec.filename || '')) ? 'schedules' : /calc/i.test(text) ? 'calcs' : 'documents');
+          const buf = writeXlsx(sheets); try { fs.writeFileSync(file, buf); } catch { file = fileFor(job && job.id, path.basename(file, '.xlsx'), '.xlsx'); fs.writeFileSync(file, buf); }
+          out.path = file; out.summary = spec.summary || ''; out.sheets = sheets.map(sh => ({ name: sh.name, rows: (sh.rows || []).length })); const s0 = sheets[0] || { columns: [], rows: [] }; out.preview = { columns: (s0.columns || []).map(c => c.header), rows: (s0.rows || []).slice(0, 25) };
+          if (!draftDir) { thread.lastSpec = spec; thread.lastFile = file; }
+          if (!draftDir) BIZ.log({ who, action: thread.messages.some(m => m.doc) ? 'Changed a workbook' : 'Made a workbook', jobId: job ? job.id : '', detail: path.basename(file) + ' · ' + (spec.summary || '') });
         }
-        spec.sections = [{ content: nodes }];
-        const j = job || { number: 'TBC', name: '', client: '', drawings: [] };
-        const num = (row && row.no) || thread.docNumber || (job ? biz.nextDocNumber(d, job) : 'TBC'); thread.docNumber = num;
-        const rev = (row && row.rev) || 'P01', pp = (row && row.people) || {};
-        const cfg = biz.docConfig({ kind: 'report', job: j, docNumber: num, revision: rev, drafted: spec, prepared: pp.drawn || prepared, checked: pp.checked || '', approved: pp.approved || '', description: row ? 'Preliminary - issued for comment' : 'Draft for review' }); cfg.logoPath = LOGO;
-        let file = thread.lastFile && fs.existsSync(thread.lastFile) ? thread.lastFile : outFile(job && job.id, row ? `${num} ${rev} ${row.title || spec.documentTitle || 'Document'}` : `${num !== 'TBC' ? num + ' ' : ''}${spec.documentTitle || 'Document'} P01 DRAFT`, '.docx');
-        const buf = await Packer.toBuffer(buildAtomaxDoc(cfg));
-        try { fs.writeFileSync(file, buf); } catch { file = outFile(job && job.id, path.basename(file, '.docx'), '.docx'); fs.writeFileSync(file, buf); }   // open in Word: a new copy beside it
-        out.path = file; out.title = spec.documentTitle || ''; out.docNumber = num; out.figures = fig;
-        out.outline = nodes.filter(n => /^heading/.test(n.type)).map(n => (n.type === 'heading2' ? '   ' : '') + n.text).slice(0, 40);
-        if (process.platform === 'win32' && /\bpdf\b/i.test(thread.messages.map(m => m.text).join(' '))) { try { tell('Word is making the PDF'); const pdf = file.replace(/\.docx$/i, '.pdf'); await require('./officepdf').toPdf(file, pdf); out.pdf = pdf; } catch (e) { out.say += ` (The PDF did not come out of Word: ${e.message})`; } }
-        thread.lastSpec = { documentTitle: spec.documentTitle, projectDetails: spec.projectDetails, sections: [{ content: ((reply.document.sections[0] || {}).content || []) }] }; thread.lastFile = file;
-        BIZ.log({ who, action: thread.messages.some(m => m.doc) ? 'Changed a document' : 'Wrote a document', jobId: job ? job.id : '', detail: path.basename(file) + (fig ? ` · ${fig} figure${fig === 1 ? '' : 's'}` : '') });
-      } else {
-        const sheets = spec.sheets.map(sh => { if (sh.fromTable) { const t = R.tables.find(x => x.id === String(sh.fromTable)); if (t) return { name: sh.name || t.title || t.id, columns: t.headers.map(h => ({ header: h })), rows: t.rows }; } return sh; }).filter(sh => Array.isArray(sh.rows));
-        let file = thread.lastFile && fs.existsSync(thread.lastFile) ? thread.lastFile : outFile(job && job.id, row ? `${row.no} ${row.rev || 'P01'} ${row.title || spec.filename || 'Workbook'}` : (spec.filename || (job ? job.number + ' workbook' : 'Workbook')), '.xlsx', /schedule|register|list|index/i.test(text + ' ' + (spec.filename || '')) ? 'schedules' : /calc/i.test(text) ? 'calcs' : 'documents');
-        const buf = writeXlsx(sheets); try { fs.writeFileSync(file, buf); } catch { file = outFile(job && job.id, path.basename(file, '.xlsx'), '.xlsx'); fs.writeFileSync(file, buf); }
-        out.path = file; out.summary = spec.summary || ''; out.sheets = sheets.map(sh => ({ name: sh.name, rows: (sh.rows || []).length })); const s0 = sheets[0] || { columns: [], rows: [] }; out.preview = { columns: (s0.columns || []).map(c => c.header), rows: (s0.rows || []).slice(0, 25) };
-        thread.lastSpec = spec; thread.lastFile = file;
-        BIZ.log({ who, action: thread.messages.some(m => m.doc) ? 'Changed a workbook' : 'Made a workbook', jobId: job ? job.id : '', detail: path.basename(file) + ' · ' + (spec.summary || '') });
+      }
+    return out;
+    }
+    let reply, raw, cut, stop, tokens, results = null;
+    // Wren / Lex as working agents (on unless switched off): read the job's files, write a draft, look at it, check it, fix it
+    let agentInfo = null;
+    if (job && job.folder && fs.existsSync(job.folder) && require('./agentrun').isOn(role)) {
+      try { ({ reply, agentInfo, results } = await officeAgent({ role, who, what, job, system, content, tables, build, tell, run, skills, row, thread })); cut = false; if (results) thread.lastResults = results; }
+      catch (e) { if (runs.aborted(run) || !require('./agentrun').cannotStart(e)) throw e; warnings.push(`${who} could not work as an agent on this PC, so he did it in one go without looking at it: ${String(e.message || e).slice(0, 200)}`); reply = null; }
+    }
+    if (!reply) {
+      tell(`${who} is reading`);
+      ({ reply, raw, cut, stop, tokens } = await askModel([]));
+      const norm = (r) => { if (!r || typeof r !== 'object') return null; if (Array.isArray(r.sections)) return { say: r.say || '', document: r }; if (Array.isArray(r.sheets)) return { say: r.say || r.summary || '', workbook: r }; if (r.code && !r.analysis) return { say: r.say || '', analysis: { code: r.code } }; return r; };   // a bare document, workbook or code is taken as that
+      reply = norm(reply);
+      if (!reply) reply = { say: String(raw || '').slice(0, 1500) || `${who} did not answer: the model returned no text (stop reason ${stop || 'none'}, ${tokens}). Try again with fewer or smaller attachments.` };
+      // analysis: run the code, feed back an error once, then ask for the document from the results
+      for (let attempt = 0; reply.analysis && reply.analysis.code && attempt < 2; attempt++) {
+        tell(`${who} is running the numbers`);
+        try { results = AN.run(reply.analysis.code, Object.fromEntries(Object.entries(tables).map(([k, t]) => [k, DT.objects(t)]))); } catch (e) {
+          if (attempt === 1) { reply = { say: `${reply.say || ''} The analysis failed twice: ${e.message}`.trim() }; break; }
+          ({ reply, raw, cut } = await askModel([{ type: 'text', text: `THE APP RAN YOUR ANALYSIS AND IT FAILED:\n${e.message}\nFix the code and send the analysis again (JSON only).` }])); reply = norm(reply) || { say: raw.slice(0, 1500) }; continue;
+        }
+        thread.lastResults = results;
+        tell(`${who} is writing from the results`);
+        ({ reply, raw, cut } = await askModel([{ type: 'text', text: `THE APP RAN YOUR ANALYSIS. RESULTS:\n${AN.describe(results)}\n\nNow write the ${what} from these results (JSON only). Refer to tables and figures by id; mention the headline numbers in the text.` }]));
+        reply = norm(reply) || { say: raw.slice(0, 1500) };
       }
     }
+    const out = await build(reply);
+    if (agentInfo) { out.agent = agentInfo; if (agentInfo.stillWrong.length) out.warnings = [...out.warnings, ...agentInfo.stillWrong.map(x => 'Still wrong: ' + x)]; }
     if (!out.say) out.say = out.path ? `Saved ${path.basename(out.path)}.` : `${who} did not say anything.`;
     thread.messages.push({ who: role === 'word' ? 'wren' : 'lex', text: out.say, doc: out.path ? path.basename(out.path) : '', at: new Date().toISOString() });
     thread.pending = null; if (keyOverride) delete T[key]; saveThreads(T);

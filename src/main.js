@@ -435,6 +435,12 @@ ipcMain.handle('check:run', async (_e, { agent, schedule, drawings, note, jobId,
       skill: library.skillFor(agent && agent.id, (agent && agent.rules && agent.rules.trim()) || STANDARD_SKILL),
       claude: (a) => claudeFull({ ...a, who: 'cal', skills: false, run }), progress
     });
+    // Cal as an agent: looks at every drawing, confirms or drops each finding by looking, adds the presentation problems
+    const AR = require('./agentrun'), jobRec = jobId && BIZ.data().jobs.find(j => j.id === jobId);
+    if (AR.isOn('cal') && jobRec && jobRec.folder && fs.existsSync(jobRec.folder)) {
+      try { await require('./calagent').look({ report, drawings, schedulePath: schedule && schedule.path, jobDir: jobRec.folder, userDir: USER_DIR(), skill: library.skillFor('cal', (agent && agent.rules && agent.rules.trim()) || STANDARD_SKILL) + '\n\n' + library.promptBlock('cal'), run, progress }); }
+      catch (e) { if (run && runs.aborted(run)) throw e; (report.notChecked = report.notChecked || []).push(`Cal could not look at the drawings himself (${String(e.message || e).slice(0, 200)}): the findings are from the code check only.`); report.text = checker.renderText(report); }
+    }
     // marked-up copies of the drawings that have findings; originals are never touched
     progress({ message: 'marking up the drawings', stage: 'markup' });
     try { report.markups = await markup.makeMarkups({ report, drawings, fallbackDir: (jobId && BIZ.outputDirFor(jobId, 'markups') && path.dirname(BIZ.outputDirFor(jobId, 'markups'))) || path.join(USER_DIR(), 'drawing-checks') }); }
