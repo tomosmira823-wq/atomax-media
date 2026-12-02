@@ -9,7 +9,7 @@ const projects = require('../src/projects'); projects.init(tmp, () => ({}));
 const BIZ = { data, store, log: (e) => biz.audit(data(), e), outputDirFor: (id, k) => { const j = data().jobs.find(x => x.id === id); return j && j.folder ? projects.outputDir(j.folder, k) : null; }, contextFor: () => '', projects };
 library.init(tmp, [], 'std');
 desk.init({ userDir: tmp, BIZ, library });
-let ok = 0; const t = (name, fn) => { fn(); ok++; console.log('ok', name); };
+let ok = 0; const T = []; const t = (name, fn) => T.push([name, fn]);
 
 // a job folder with an existing register
 const folder = path.join(tmp, 'X11481 Malt'); fs.mkdirSync(path.join(folder, 'Documents'), { recursive: true });
@@ -137,4 +137,28 @@ t('the scope\'s "title: notes" rows are the email\'s deliverables, not new ones'
   // two drawings of one kind that really are two (phase 1 and phase 2) stay
   j.drawings.push({ no: 'TBC-X-20', title: 'LVAC single line diagram - Phase 2', status: 'To do' }); store.save(); desk.tidyRows(j3.id); assert.strictEqual(data().jobs.find(x => x.id === j3.id).drawings.length, 9);
 });
-console.log('jobdesk ok', ok);
+// the RFIs from the Hartley Moor email: nothing asked for that came with it, none of Atomax's own business, no question twice; the register
+// numbered, dated dd/mm/yy, issued to the client who asked, its summary counts filled in
+t('RFIs: what came with the email and our own questions are not asked; the register is numbered, dated and addressed right', async () => {
+  const j3 = data().jobs.find(x => x.number === 'X021226'); const d0 = desk.load(j3.id); d0.rfis = []; d0.askedBy = { company: 'Northgate Power', name: 'Sarah Whitfield' }; desk.saveRaw(j3.id, d0);
+  desk.addInputs(j3.id, { missing: ['Load List Rev B (stated as attached, not received)', 'Client cable schedule C02', 'Fault level at the new LVAC board'], questions: ['Area code for Atomax numbering', 'Fee proposal, quotation or order confirming the priced scope', 'Atomax drawing numbering and title block requirements for dual numbering', 'Cable route lengths (if not on C02)', 'Cable route lengths and installation details for the cable basement tray'], fromEmail: 'Hartley Moor email', received: ['X021226 - Load List Rev B.xlsx', 'X021226 - Client Cable Schedule C02.xlsx'] });
+  const qs = desk.load(j3.id).rfis.map(r => r.q);
+  assert.deepStrictEqual(qs, ['Please send: Fault level at the new LVAC board', 'Cable route lengths (if not on C02)'], JSON.stringify(qs));
+  assert.ok(desk.load(j3.id).notAsked.length >= 5, 'what was left out is kept on record');
+  desk.addInputs(j3.id, { questions: ['Area code for Atomax numbering'] });   // Tom raising it himself: raised as he wrote it
+  assert.ok(desk.load(j3.id).rfis.some(r => /area code/i.test(r.q)));
+  const regRow = data().jobs.find(x => x.id === j3.id).drawings.find(r => /RFI register/i.test(r.title)); assert.ok(/^TBC-/.test(regRow.no), 'starts on a TBC number: ' + regRow.no);
+  const file = await desk.writeRfiRegister(j3.id, {}); assert.ok(file && /^X021226-/.test(path.basename(file)), 'numbered for the job: ' + file);
+  const K = require('../src/checker'), txt = K.sheetsAsText(K.readXlsx(fs.readFileSync(file)), 4000);
+  assert.ok(/Issue Date : \| B:\d\d\/\d\d\/\d\d\b/.test(txt) && /E:Northgate Power/.test(txt), txt.slice(0, 900));
+  const xml = await (await require('jszip').loadAsync(fs.readFileSync(file))).file('xl/worksheets/sheet1.xml').async('string');
+  assert.ok(/<c r="D4"[^>]*><f>[^<]*<\/f><v>3<\/v>/.test(xml), 'the summary count is filled in: ' + (xml.match(/<c r="D4".*?<\/c>/) || [])[0]);
+});
+// an attachment dropped twice ("name (2).xlsx" from Outlook) is filed once
+t('an attachment is filed once, never as a "(2)" copy', () => {
+  const I = require('../src/intake'), src = path.join(tmp, 'in'), out = path.join(tmp, 'out'); fs.mkdirSync(src, { recursive: true }); fs.mkdirSync(out, { recursive: true });
+  fs.writeFileSync(path.join(src, 'Load List Rev B.xlsx'), 'AAAA'); fs.writeFileSync(path.join(src, 'Load List Rev B (2).xlsx'), 'AAAA'); fs.writeFileSync(path.join(src, 'Other (2).xlsx'), 'BBBB');
+  I.fileOnce(path.join(src, 'Load List Rev B.xlsx'), out, 'Load List Rev B.xlsx'); I.fileOnce(path.join(src, 'Load List Rev B (2).xlsx'), out, 'Load List Rev B (2).xlsx'); I.fileOnce(path.join(src, 'Other (2).xlsx'), out, 'Other (2).xlsx');
+  assert.deepStrictEqual(fs.readdirSync(out).sort(), ['Load List Rev B.xlsx', 'Other.xlsx']);
+});
+(async () => { for (const [name, fn] of T) { await fn(); ok++; console.log('ok', name); } console.log('jobdesk ok', ok); })().catch(e => { console.error(e); process.exit(1); });

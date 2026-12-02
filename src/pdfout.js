@@ -24,7 +24,12 @@ function drawPage(doc, font, prims, b, page) {
   const poly = (pts, closed, p) => { for (let i = 1; i < pts.length; i++) pg.drawLine({ start: { x: X(pts[i - 1][0]), y: Y(pts[i - 1][1]) }, end: { x: X(pts[i][0]), y: Y(pts[i][1]) }, thickness: lw(p), color: black }); if (closed && pts.length > 2) pg.drawLine({ start: { x: X(pts[pts.length - 1][0]), y: Y(pts[pts.length - 1][1]) }, end: { x: X(pts[0][0]), y: Y(pts[0][1]) }, thickness: lw(p), color: black }); };
   const clean = (t) => String(t).replace(/[\r\t]/g, ' ').replace(/[^\x20-\x7E\u00A0-\u00FF\u2013\u2014\u2126\u03A9\u00B5]/g, '');   // the embedded font has ², °, Ω, µ
   // fills first (grey in black and white), then lines, then text on top
-  for (const p of prims) if (p.t === 'fill' && p.pts && p.pts.length > 2) pg.drawSvgPath((p.rings || [p.pts]).map(r => 'M' + r.map(([x, y]) => `${X(x) - X(b.x0)} ${-(Y(y) - Y(b.y0))}`).join(' L') + ' Z').join(' '), { x: X(b.x0), y: Y(b.y0), color: p.rgb ? rgb(p.rgb[0] / 255, p.rgb[1] / 255, p.rgb[2] / 255) : p.layer === 'SLD-BORDER' ? rgb(0, 0, 0) : p.colour === 1 ? rgb(0.55, 0.55, 0.55) : rgb(0.82, 0.82, 0.82), borderWidth: 0 });
+  // a dot hatch (the National Grid template's energised / de-energised blocks): the dots themselves, in the block's colour
+  for (const p of prims) if (p.t === 'fill' && p.pattern === 'DOTS' && p.pts && p.pts.length > 2) {
+    const xs = p.pts.map(q => q[0]), ys = p.pts.map(q => q[1]), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), dy = 1.5875, dx = 1.5875, col = p.colour === 1 ? rgb(0.85, 0.15, 0.15) : rgb(0.1, 0.6, 0.2);
+    let row = 0; for (let y = y0 + dy / 2; y < y1; y += dy, row++) for (let x = x0 + (row % 2 ? dx / 2 : dx / 4); x < x1; x += dx) pg.drawCircle({ x: X(x), y: Y(y), size: Math.max(0.25, 0.09 * s), color: col });
+  }
+  for (const p of prims) if (p.t === 'fill' && p.pattern !== 'DOTS' && p.pts && p.pts.length > 2) pg.drawSvgPath((p.rings || [p.pts]).map(r => 'M' + r.map(([x, y]) => `${X(x) - X(b.x0)} ${-(Y(y) - Y(b.y0))}`).join(' L') + ' Z').join(' '), { x: X(b.x0), y: Y(b.y0), color: p.rgb ? rgb(p.rgb[0] / 255, p.rgb[1] / 255, p.rgb[2] / 255) : p.layer === 'SLD-BORDER' ? rgb(0, 0, 0) : p.colour === 1 ? rgb(0.55, 0.55, 0.55) : rgb(0.82, 0.82, 0.82), borderWidth: 0 });
   for (const p of prims) {
     if (p.t === 'line') pg.drawLine({ start: { x: X(p.x1), y: Y(p.y1) }, end: { x: X(p.x2), y: Y(p.y2) }, thickness: lw(p), color: black });
     else if (p.t === 'pline') poly(p.bulge ? bulged(p) : p.pts, p.closed && !p.bulge, p);

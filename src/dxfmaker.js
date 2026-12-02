@@ -508,7 +508,7 @@ function cableBox(prims, xc, y, c, boxes) {
 }
 const block = (prims, x, yTop, w, h, lines, node) => {
   const box = [[x, yTop - h], [x + w, yTop - h], [x + w, yTop], [x, yTop]];
-  if (BSTYLE.ng) { const col = NG[String(node && node.status || 'energised').toLowerCase()] || 3; prims.push({ t: 'fill', pts: box, layer: 'BCD-BLOCK', colour: col }); prims.push({ ...P(box, true, 'BCD-BLOCK'), colour: col }); prims.push({ t: 'mtext', x: x + w / 2, y: yTop - h / 2, w: w - 3, h: TH, text: lines.filter(Boolean).join('\n'), attach: 5, layer: 'BCD-TEXT', colour: 5 }); return; }
+  if (BSTYLE.ng) { const col = NG[String(node && node.status || 'energised').toLowerCase()] || 3; prims.push({ t: 'fill', pattern: 'DOTS', pts: box, layer: 'BCD-BLOCK', colour: col }); prims.push({ ...P(box, true, 'BCD-BLOCK'), colour: col }); prims.push({ t: 'mtext', x: x + w / 2, y: yTop - h / 2, w: w - 3, h: TH, text: lines.filter(Boolean).join('\n'), attach: 5, layer: 'BCD-TEXT', colour: 5 }); return; }
   prims.push(P(box, true, 'BCD-BLOCK'));
   prims.push({ t: 'mtext', x: x + w / 2, y: yTop - h / 2, w: w - 3, h: TH, text: lines.filter(Boolean).join('\n'), attach: 5, layer: 'BCD-TEXT' });
 };
@@ -851,7 +851,7 @@ function borderFrame(prims, spec, sheetLabel, opts) {
     for (const [kind, t] of (spec.ngLegend || [])) {   // the National Grid key: cable colours and equipment states
       if (ly - 6 < Lg.bottom) break; const x0 = Lg.x - 6, x1 = Lg.x + 6, y = ly - 3;
       if (kind === 'dash82') dashed(out, x0, y, x1, 82); else if (kind.startsWith('line')) out.push({ ...L(x0, y, x1, y, 'BCD-CABLE'), colour: +kind.slice(4) });
-      else { const b = [[x0, y - 2], [x1, y - 2], [x1, y + 2], [x0, y + 2]], col = +kind.slice(4); out.push({ t: 'fill', pts: b, layer: 'BCD-BLOCK', colour: col }); out.push({ ...P(b, true, 'BCD-BLOCK'), colour: col }); }
+      else { const b = [[x0, y - 2], [x1, y - 2], [x1, y + 2], [x0, y + 2]], col = +kind.slice(4); out.push({ t: 'fill', pattern: 'DOTS', pts: b, layer: 'BCD-BLOCK', colour: col }); out.push({ ...P(b, true, 'BCD-BLOCK'), colour: col }); }
       out.push({ t: 'text', x: Lg.tx, y: ly - 4, h: 2, text: t, layer: B.notesLayer }); ly -= 6;
     }
     for (const t of (spec.legend || [])) { if (ly - 6 < Lg.bottom) break; out.push({ t: 'text', x: Lg.tx, y: ly - 3, h: 2, text: String(t).toUpperCase(), layer: B.notesLayer }); ly -= 6; }
@@ -934,7 +934,7 @@ function layoutBcd(spec, opts = {}) {
   if (!model.cables.length) throw new Error('The BCD has no cables');
   BSTYLE = { ng: spec.style === 'ng' || spec.style === 'national-grid' };
   // a power BCD (boards, transformers, MCCs, DBs on SWA / XLPE cable) uses the block layout with cable runs; RIO / JB / field-device BCDs keep the instrument layout
-  if (BSTYLE.ng) return [layoutPowerBcd(spec, model, opts)];
+  if (BSTYLE.ng) return powerBcdSheets(spec, model, opts);
   if (spec.layout === 'flow') return [layoutPowerBcd(spec, model, opts)];
   if (isPowerBcd(spec, model)) return layoutPanelBcd(spec, model, opts);
   const { groups: raw, links } = bcdGroups(model);
@@ -954,7 +954,7 @@ function layoutBcd(spec, opts = {}) {
       item((x, y) => dashed(prims, x, y, x + 12, 82), 'EXISTING BY OTHERS');
       item((x, y) => prims.push({ ...L(x, y, x + 12, y, 'BCD-CABLE'), colour: 1 }), 'NEW BY BGEN');
       item((x, y) => prims.push({ ...L(x, y, x + 12, y, 'BCD-CABLE'), colour: 5 }), 'CURRENT SUPPLY CABLING');
-      const sw = (col) => (x, y) => { const b = [[x, y - 2.5], [x + 12, y - 2.5], [x + 12, y + 2.5], [x, y + 2.5]]; prims.push({ t: 'fill', pts: b, layer: 'BCD-BLOCK', colour: col }); prims.push({ ...P(b, true, 'BCD-BLOCK'), colour: col }); };
+      const sw = (col) => (x, y) => { const b = [[x, y - 2.5], [x + 12, y - 2.5], [x + 12, y + 2.5], [x, y + 2.5]]; prims.push({ t: 'fill', pattern: 'DOTS', pts: b, layer: 'BCD-BLOCK', colour: col }); prims.push({ ...P(b, true, 'BCD-BLOCK'), colour: col }); };
       item(sw(3), 'ENERGISED'); item(sw(1), 'DE-ENERGISED');
     }
     if (opts.diff) for (const b of boxes) if (opts.diff.added.includes(b.no) || opts.diff.changed.includes(b.no)) revMark(prims, b, spec.revision);
@@ -1278,6 +1278,34 @@ function layoutPanelBcd(spec, model, opts = {}) {
 // e.g. RMU > joint bay > transformer > LV pillar > outgoing circuits; temporary generator > distribution unit > interface box.
 // Each piece of equipment sits in a column by how far down the chain it is; a cable that skips columns runs straight through the gaps.
 // Cables leave and enter blocks at their own port and are routed in their own lane in each gap, so no two cables ever overlap or cross.
+// the National Grid power BCD on as many sheets as keep it small: a board with a long column of outgoing cables (one tall sheet,
+// empty either side) has its outgoing cables shared over sheets 1..n in order, everything feeding the board on sheet 1, the board
+// drawn again on each sheet as continued. The smallest sheet it reaches, never smaller than its notes and legend allow.
+function powerBcdSheets(spec, model, opts = {}) {
+  const one = layoutPowerBcd(spec, model, opts);
+  if (opts.noTitle || spec.oneSheet || (PAGE_RANK[one.page] || 0) <= 1) return [one];
+  const deg = new Map(); for (const c of model.cables) for (const t of [c.from, c.to]) deg.set(t, (deg.get(t) || 0) + 1);
+  const main = [...deg].sort((a, b) => b[1] - a[1])[0][0], outs = model.cables.filter(c => c.from === main), rest = model.cables.filter(c => c.from !== main);
+  if (outs.length < 6) return [one];
+  const title = String(spec.title || 'BLOCK CABLE DIAGRAM'); let best = null;
+  for (let n = 2; n <= 4; n++) {
+    const per = Math.ceil(outs.length / n); if ((n - 1) * per >= outs.length) continue;
+    const sheets = []; let cut = false;
+    for (let i = 0; i < n; i++) {
+      const s2 = JSON.parse(JSON.stringify(spec)), mine = [...(i === 0 ? rest : []), ...outs.slice(i * per, (i + 1) * per)], keep = new Set(mine.flatMap(c => [c.from, c.to]));
+      s2.cables = (spec.cables || []).filter(c => c && mine.some(m => String(m.no || '') === String(c.no || '') && m.from === String(c.from) && m.to === String(c.to)));
+      s2.nodes = (spec.nodes || []).filter(nd => nd && keep.has(String(nd.tag))).map(nd => String(nd.tag) === main && i > 0 ? { ...nd, label: `${nd.label || nd.tag}\n(CONTINUED FROM SHEET ${i})` } : nd);
+      s2.title = `${title}\nSHEET ${i + 1} OF ${n}`; if (i > 0) s2.notes = [];
+      const o = layoutPowerBcd(s2, bcdModel(s2), { ...opts, fill: { ...(opts.fill || {}), sht: String(i + 1), shtx: String(n) } });
+      if (s2._legendCut || (s2._warnings || []).some(w => /does not fit/.test(w))) cut = true;
+      sheets.push({ ...o, label: `SHEET ${i + 1} OF ${n}` });
+    }
+    if (cut) continue;
+    const rank = Math.max(...sheets.map(o => PAGE_RANK[o.page] || 0));
+    if (rank < (PAGE_RANK[one.page] || 0) && (!best || rank < best.rank)) best = { rank, sheets };
+  }
+  return best ? best.sheets : [one];
+}
 function layoutPowerBcd(spec, model, opts = {}) {
   const { nodes, cables } = model, BW = 48, VGAP = 8, prims = [], boxes = [];
   const tags = [...nodes.keys()];
@@ -1387,7 +1415,7 @@ function layoutPowerBcd(spec, model, opts = {}) {
   const bb = primsBounds(prims); if (process.env.AMO_DBG) console.error('power bcd size', Math.round(bb.x1 - bb.x0), Math.round(bb.y1 - bb.y0)); const key = opts.border && opts.border.geo ? opts.border : (String(opts.border || 'atomax'));
   let B = opts.noTitle ? null : borderOf(key, bb.x1 - bb.x0, bb.y1 - bb.y0);
   if (B && !(opts.border && opts.border.geo) && !/-A\d$/.test(key) && FAMILY[`${B.company}-A0`]) for (const sz of SIZES) { const C = FAMILY[`${B.company}-${sz}`]; if (C && placeIn(C, prims, bb) && notesFit(C, spec)) { B = C; break; } }
-  const f = frame(prims, spec, bb.y0 - 4, bb.y1, bb.x1, '', { fixed: true, noTitle: !!opts.noTitle, border: B, fill: { ...(opts.fill || {}), sht: '1', shtx: '1' } });
+  const f = frame(prims, spec, bb.y0 - 4, bb.y1, bb.x1, '', { fixed: true, noTitle: !!opts.noTitle, border: B, fill: { sht: '1', shtx: '1', ...(opts.fill || {}) } });   // a sheet of several keeps its own number
   return { prims, bounds: f.bounds, content: f.content, sheet: f.sheet, page: f.page, border: f.border, label: '', boxes, cables: cables.map(c => String(c.no || '')) };
 }
 function dashedSeg(prims, x1, y1, x2, y2, colour) { const len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len; for (let d = 0; d < len; d += 4.5) { const e = Math.min(len, d + 3); prims.push({ ...L(x1 + ux * d, y1 + uy * d, x1 + ux * e, y1 + uy * e, 'BCD-CABLE'), colour }); } }
@@ -1499,7 +1527,7 @@ function writeDxf(prims, bounds, opts = {}) {
     else if (p.t === 'arc') { head('ARC', p.layer); g(100, 'AcDbCircle'); g(10, n(p.x)); g(20, n(p.y)); g(30, 0); g(40, n(p.r)); g(100, 'AcDbArc'); g(50, n(p.a0)); g(51, n(p.a1)); }
     else if (p.t === 'pline') { head('LWPOLYLINE', p.layer); g(100, 'AcDbPolyline'); g(90, p.pts.length); g(70, p.closed ? 1 : 0); if (p.width) g(43, n(p.width)); for (const [x, y] of p.pts) { g(10, n(x)); g(20, n(y)); if (p.bulge) g(42, n(p.bulge)); } }
     else if (p.t === 'text') { head('TEXT', p.layer); g(100, 'AcDbText'); g(10, n(p.x)); g(20, n(p.y)); g(30, 0); g(40, n(p.h)); g(1, clean(p.text)); if (p.rot) g(50, n(p.rot)); g(41, n(p.wf || HOUSE_WF)); g(7, HOUSE_STYLE); if (p.align === 'center') { g(72, 1); g(11, n(p.x)); g(21, n(p.y)); g(31, 0); } g(100, 'AcDbText'); }
-    else if (p.t === 'fill' && p.pts && p.pts.length > 2) { head('HATCH', p.layer); g(100, 'AcDbHatch'); g(10, 0); g(20, 0); g(30, 0); g(210, 0); g(220, 0); g(230, 1); g(2, 'SOLID'); g(70, 1); g(71, 0); const rings = p.rings || [p.pts]; g(91, rings.length); for (const r of rings) { g(92, 2); g(72, 0); g(73, 1); g(93, r.length); for (const [x, y] of r) { g(10, n(x)); g(20, n(y)); } g(97, 0); } g(75, 0); g(76, 1); g(98, 0); }
+    else if (p.t === 'fill' && p.pts && p.pts.length > 2) { head('HATCH', p.layer); g(100, 'AcDbHatch'); g(10, 0); g(20, 0); g(30, 0); g(210, 0); g(220, 0); g(230, 1); g(2, p.pattern === 'DOTS' ? 'DOTS' : 'SOLID'); g(70, p.pattern === 'DOTS' ? 0 : 1); g(71, 0); const rings = p.rings || [p.pts]; g(91, rings.length); for (const r of rings) { g(92, 2); g(72, 0); g(73, 1); g(93, r.length); for (const [x, y] of r) { g(10, n(x)); g(20, n(y)); } g(97, 0); } g(75, 0); g(76, 1); if (p.pattern === 'DOTS') { const k = p.scale || 0.5; g(52, 0); g(41, k); g(77, 0); g(78, 1); g(53, 0); g(43, 0); g(44, 0); g(45, n(0.03125 * k * 25.4)); g(46, n(0.0625 * k * 25.4)); g(79, 2); g(49, 0); g(49, n(-0.0625 * k * 25.4));   /* the template's own DOTS at 0.5 */ } g(98, 0); }
     else if (p.t === 'mtext') { head('MTEXT', p.layer); g(100, 'AcDbMText'); g(10, n(p.x)); g(20, n(p.y)); g(30, 0); g(40, n(p.h)); g(41, n(p.w)); g(71, p.attach || 1); g(72, 5); g(1, ((p.wf || HOUSE_WF) !== 1 ? `\\W${p.wf || HOUSE_WF};` : '') + uni(String(p.text)).replace(/\r?\n/g, '\\P')); g(7, HOUSE_STYLE); }
   }
   tpl = tpl.replace(/(\n\s*0\nSECTION\n\s*2\nENTITIES\n)(\s*0\nENDSEC\n)/, (_m, a, b) => a + out.join('\n') + '\n' + b);
@@ -1528,7 +1556,7 @@ function toSvg(prims, b) {
     }
     if (p.t === 'pline') return `<polyline points="${p.pts.map(([x, y]) => X(x) + ',' + Y(y)).join(' ')}${p.closed ? ' ' + X(p.pts[0][0]) + ',' + Y(p.pts[0][1]) : ''}" fill="none" stroke="${col(p.layer)}" stroke-width="${p.width || 0.35}"/>`;
     if (p.t === 'text') { const tf = [p.rot ? `rotate(${-p.rot} ${X(p.x)} ${Y(p.y)})` : '', `translate(${X(p.x)} ${Y(p.y)}) scale(${p.wf || HOUSE_WF} 1) translate(${-X(p.x)} ${-Y(p.y)})`].filter(Boolean).join(' '); return `<text ${tf ? `transform="${tf}" ` : ''}x="${X(p.x)}" y="${Y(p.y)}" font-size="${(p.h / 0.774).toFixed(2)}" text-anchor="${p.align === 'center' ? 'middle' : 'start'}" font-family="Arial">${esc(p.text)}</text>`; }
-    if (p.t === 'fill') return `<path fill-rule="evenodd" d="${(p.rings || [p.pts]).map(r => 'M' + r.map(([x, y]) => X(x) + ' ' + Y(y)).join(' L') + ' Z').join(' ')}" fill="${p.colour === 3 ? '#40c057' : p.colour === 1 ? '#fa5252' : '#495057'}" stroke="none"/>`;
+    if (p.t === 'fill') return `<path fill-rule="evenodd" d="${(p.rings || [p.pts]).map(r => 'M' + r.map(([x, y]) => X(x) + ' ' + Y(y)).join(' L') + ' Z').join(' ')}" fill="${p.colour === 3 ? '#40c057' : p.colour === 1 ? '#fa5252' : '#495057'}"${p.pattern === 'DOTS' ? ' fill-opacity="0.18"' : ''} stroke="none"/>`;   // a dot hatch shows as a light tint
     if (p.t === 'mtext') { const ls = String(p.text).split('\n'), mid = p.attach === 5 || p.attach === 6 || p.attach === 4; const y0 = mid ? p.y + (ls.length - 1) * LINE / 2 - p.h / 2 : p.y - p.h; return `<text transform="translate(${X(p.x)} 0) scale(${p.wf || HOUSE_WF} 1) translate(${-X(p.x)} 0)" font-size="${(p.h / 0.774).toFixed(2)}" font-family="Arial" fill="${col(p.layer)}" text-anchor="${(((p.attach || 1) - 1) % 3) === 1 ? 'middle' : (((p.attach || 1) - 1) % 3) === 2 ? 'end' : 'start'}">${ls.map((l, i) => `<tspan x="${X(p.x)}" y="${Y(y0 - i * LINE)}">${esc(l)}</tspan>`).join('')}</text>`; }
     return '';
   });

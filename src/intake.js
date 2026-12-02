@@ -259,7 +259,11 @@ function register({ ipcMain, dialog, shell, getWin, userDir, claudeFull, checker
     const toRead = [...shots.slice(0, 4), ...pdfs].slice(0, 8);
     for (const a of toRead) { try { content.push({ type: 'text', text: (IMG.test(a.mime) ? 'Screenshot in the email: ' : 'Attached PDF: ') + a.name }); content.push(checker.contentBlock(a.mime === 'application/pdf' ? 'pdf' : 'image', a.name, fs.readFileSync(path.join(dir, a.name)))); } catch {} }
     const unread = attach.filter(a => !toRead.includes(a) && !(IMG.test(a.mime) && sizeOf(a) < 25000));
-    if (unread.length) parts.push(`ATTACHMENTS NOT OPENED FOR YOU (filed on the job, listed by name): ${unread.map(a => a.name).join(', ')}`);
+    // spreadsheets and Word files in the email are read too (as text): a schedule or load list that came with it is never asked for again
+    const asText = unread.filter(a => /\.(xlsx|xlsm|csv|docx)$/i.test(a.name)).slice(0, 4), told = [];
+    for (const a of asText) { try { const b = fs.readFileSync(path.join(dir, a.name)); const t = /\.docx$/i.test(a.name) ? await require('./datatable').docxText(b) : checker.sheetsAsText(/\.csv$/i.test(a.name) ? checker.readCsv(b.toString('utf8')) : checker.readXlsx(b), 15000); if (t && t.trim()) { content.push({ type: 'text', text: `ATTACHED ${a.name} (received with the email):\n${String(t).slice(0, 15000)}` }); told.push(a); } } catch {} }
+    const notOpened = unread.filter(a => !told.includes(a));
+    if (notOpened.length) parts.push(`ATTACHMENTS NOT OPENED FOR YOU (received and filed on the job, listed by name; never ask for them again): ${notOpened.map(a => a.name).join(', ')}`);
     if (!parts.length && !content.length) throw new Error('Drop an email (.eml, .msg), a screenshot of it, or paste its text');
     content.push({ type: 'text', text: `THE EMAIL:\n${parts.join('\n\n---\n\n').slice(0, 30000)}${attach.length ? '\n\nATTACHMENTS: ' + attach.map(a => a.name).join(', ') : ''}` });
     // the jobs: Tom's live project folders (number and folder name) plus any job the app already knows
@@ -415,6 +419,8 @@ function register({ ipcMain, dialog, shell, getWin, userDir, claudeFull, checker
     }
     if (!job.client && client) job.client = String(client).trim();
     BIZ.store.save();
+    // who asked for the work (the company sending the request, not the end client): RFIs are issued to them
+    try { const dd = desk.load(job.id); if (!dd.askedBy) { const p = (e.people || []).find(x => /client|asking|from|request/i.test(x.role || '') && x.company && !/atomax/i.test(x.company)) || (e.people || []).find(x => x.company && !/atomax/i.test(x.company)); if (p) { dd.askedBy = { company: String(p.company), name: String(p.name || '') }; desk.saveRaw(job.id, dd); } } } catch {}
     if (job.folder) { try { BIZ.projects.gather(job.id, job.folder, { checker, dxffix: require('./dxffix') }); } catch {} }
     // changes / comments go against the drawing they are for: by number, else by its title (SLD, BCD, cable schedule ...)
     const WORDS = { SLD: 'single line', BCD: 'block cable', 'CABLE SCHEDULE': 'cable schedule', EARTHING: 'earthing' };
@@ -437,12 +443,12 @@ function register({ ipcMain, dialog, shell, getWin, userDir, claudeFull, checker
     for (const f of e.foundInputs || []) { e.inputs = [...(e.inputs || []), { name: f.need, rev: '', what: 'already in the job folder: ' + f.files.join(', ') }]; try { desk.closeRfisFor(job.id, f.need, f.files.join(', ')); } catch {} }   // an RFI raised for it earlier closes itself
     try { r.deliverables = (desk.addDeliverables(job.id, (e.deliverables || []).filter(mine), { commentReturn: !!e.commentReturn }) || []).length; } catch {}
     try { desk.tidyRows(job.id); } catch {}
-    try { desk.addInputs(job.id, { inputs: e.inputs || [], missing: e.missingInputs || [], questions: e.clientQuestions || [], fromEmail: e.subject || e.from }); } catch {}
+    try { desk.addInputs(job.id, { inputs: e.inputs || [], missing: e.missingInputs || [], questions: e.clientQuestions || [], fromEmail: e.subject || e.from || 'the email', received: [...(e.originals || []), ...(e.attachments || []).map(x => x.name)] }); } catch {}
     try { r.rfiRegister = await desk.writeRfiRegister(job.id, { templateDir: BIZ.projects.templateDir() }); } catch (err) { BIZ.log({ who: 'Eli', action: 'Could not write the RFI register: ' + String(err.message || err), jobId: job.id }); }   // the questions go on the house RFI register in the job folder
     if (e.comments && e.comments.filter(mine).length) { const cs = e.comments.filter(mine).map(c => ({ ...c, doc: docOf(c.doc) })); try { r.comments = desk.addComments(job.id, cs, e.subject || e.from).length; } catch {} r.docs = [...new Set(cs.map(c => c.doc).filter(Boolean))]; }
     // the email itself goes in correspondence; its attachments go where that kind of file lives in the job folder (schedules in 7.8 / 008, drawings and
     // site information in site data), so Dex and Lex find them where Tom would look
-    if (job.folder) { try { const filed = []; for (const n of [...(e.originals || []), ...(e.attachments || []).map(x => x.name)]) { const safe = n.replace(/[\\/:*?"<>|]+/g, '_'), src = path.join(DIR(), e.id, safe); if (!fs.existsSync(src)) continue; const out = BIZ.projects.outputDir(job.folder, attachmentKind(n)) || BIZ.projects.outputDir(job.folder, 'email'); const dst = path.join(out, safe); if (!fs.existsSync(dst)) fs.copyFileSync(src, dst); filed.push(path.relative(job.folder, dst)); } if (filed.length) r.filed = filed; } catch {} }
+    if (job.folder) { try { const filed = []; for (const n of [...(e.originals || []), ...(e.attachments || []).map(x => x.name)]) { const safe = n.replace(/[\\/:*?"<>|]+/g, '_'), src = path.join(DIR(), e.id, safe); if (!fs.existsSync(src)) continue; const out = BIZ.projects.outputDir(job.folder, attachmentKind(n)) || BIZ.projects.outputDir(job.folder, 'email'); const dst = fileOnce(src, out, safe); filed.push(path.relative(job.folder, dst)); } if (filed.length) r.filed = filed; } catch {} }
     e.jobId = job.id; e.desk = { ...(e.desk || {}), [job.id]: r }; save(list);
     BIZ.log({ who: 'Eli', action: 'Filed an email on the job', jobId: job.id, detail: `${e.subject || e.summary} · ${r.deliverables} deliverable(s) added · ${r.comments} change(s) logged` });
     return r;
@@ -487,7 +493,7 @@ function register({ ipcMain, dialog, shell, getWin, userDir, claudeFull, checker
     BIZ.store.save();
     if (job.folder) {   // read the folder for context, and keep a copy of the email with the job
       try { BIZ.projects.gather(job.id, job.folder, { checker, dxffix: require('./dxffix') }); } catch {}
-      try { const out = BIZ.projects.outputDir(job.folder, 'email'); for (const n of [...e.originals, ...(e.attachments || []).map(x => x.name)]) { const src = path.join(DIR(), e.id, n.replace(/[\\/:*?"<>|]+/g, '_')), dst = path.join(out, n.replace(/[\\/:*?"<>|]+/g, '_')); if (fs.existsSync(src) && !fs.existsSync(dst)) fs.copyFileSync(src, dst); } } catch {}
+      try { const out = BIZ.projects.outputDir(job.folder, 'email'); for (const n of [...e.originals, ...(e.attachments || []).map(x => x.name)]) { const safe = n.replace(/[\\/:*?"<>|]+/g, '_'), src = path.join(DIR(), e.id, safe); if (fs.existsSync(src)) fileOnce(src, out, safe); } } catch {}
     }
     a.status = 'started'; a.jobId = job.id; a.taskId = task.id; e.jobId = job.id;
     // the first task started for a job files the email's job admin: register checked, deliverables listed, inputs and RFIs, client comments
@@ -496,7 +502,7 @@ function register({ ipcMain, dialog, shell, getWin, userDir, claudeFull, checker
       const desk = require('./jobdesk'), r = {};
       try { r.register = desk.checkRegister(job.id, checker); } catch (err) { r.register = { error: err.message }; }
       try { r.deliverables = desk.addDeliverables(job.id, e.deliverables || []); } catch {}
-      try { desk.addInputs(job.id, { inputs: e.inputs || [], missing: e.missingInputs || [], questions: e.clientQuestions || [], fromEmail: e.subject || e.from }); r.rfis = (e.missingInputs || []).length + (e.clientQuestions || []).length; } catch {}
+      try { desk.addInputs(job.id, { inputs: e.inputs || [], missing: e.missingInputs || [], questions: e.clientQuestions || [], fromEmail: e.subject || e.from || 'the email', received: [...(e.originals || []), ...(e.attachments || []).map(x => x.name)] }); r.rfis = (e.missingInputs || []).length + (e.clientQuestions || []).length; } catch {}
       if (e.commentReturn && e.comments.length) { try { r.comments = desk.addComments(job.id, e.comments, e.subject || e.from).length; } catch {} }
       e.desk[job.id] = r;
     }
@@ -516,7 +522,9 @@ Write in plain British English as Markdown: "# title", "## Summary" (3 lines max
 EARTHING tasks: size every protective / earth conductor the drawing needs (MET to each switchboard, transformer tank and neutral links, RMU earth bars, cable screen bonds, mesh and electrode tails) with the adiabatic equation S = I·√t / k (BS 7671 543.1.3 / ENA TS 41-24), using the documented earth fault currents for each voltage level. State the fault duration t (the protection clearing time if documented, otherwise ENA TS 41-24 1 s for 33 kV / 11 kV and 3 s for conductor rating checks) and k (Cu 143, bare Cu 159 for buried conductors, Al 94, with the table reference) as assumptions. Round up to the next standard size (mm²) and give a "## Conductor schedule" table: From | To | Fault current (kA) | t (s) | k | Min size (mm²) | Selected size and material. Electrode count, mesh size and rise of earth potential need soil resistivity: if it is not given, say so and leave those TBC.`;
   // Ada's technical note on a task Dave or Tom hands her from their chat: the job's PDFs that fit the task go with it, the note is saved in
   // the job's documents folder, the same as one she writes from an email
-  module.exports.adaNote = async ({ jobId = '', title = '', detail = '', from = '' }) => {
+  
+
+module.exports.adaNote = async ({ jobId = '', title = '', detail = '', from = '' }) => {
     const job = jobId && BIZ.data().jobs.find(j => j.id === jobId), content = [];
     const pdfs = job ? BIZ.projects.relevantFiles(job.id, title + ' ' + detail, { exts: ['.pdf'], max: 2 }) : [];
     for (const p of pdfs) { try { content.push({ type: 'text', text: 'Project file: ' + path.basename(p) }); content.push(checker.contentBlock('pdf', p, fs.readFileSync(p))); } catch {} }
@@ -629,10 +637,14 @@ FINAL REPLY: JSON only, nothing else: {"final":"<file name of the DXF to issue, 
   }
   // a PDF beside a DXF: AutoCAD plots it when this PC has AutoCAD (exactly as Tom would), else the app draws it from the DXF
   async function pdfOfDxf(dxf) {
-    const PL = require('./plot'); const core = PL.coreConsole();
-    if (core && !core.fake) { const r = await PL.plotOne(dxf, { console: core }); return r.pdf; }
-    const R = require('./dxfread'), d = R.read(dxf), b = d.bounds, W = b.x1 - b.x0, H = b.y1 - b.y0, page = Math.max(W, H) > 1000 ? 'A0' : Math.max(W, H) > 700 ? 'A1' : Math.max(W, H) > 500 ? 'A2' : 'A3';
+    const PL = require('./plot'), R = require('./dxfread'), core = PL.coreConsole();
+    // AutoCAD plots a layout: only when the drawing has one with something on it (its border, viewports). A drawing Dex made is in
+    // model space with an empty Layout1, and plotting that gives a blank page, so the app draws its PDF itself
+    const look = R.read(dxf), laid = look.layouts.some(l => l.items > 0);
+    if (core && !core.fake && laid) { const r = await PL.plotOne(dxf, { console: core }); if (r && r.pdf && fs.existsSync(r.pdf) && fs.statSync(r.pdf).size > 5000) return r.pdf; }
+    const d = look, b = d.bounds, W = b.x1 - b.x0, H = b.y1 - b.y0, page = Math.max(W, H) > 1000 ? 'A0' : Math.max(W, H) > 700 ? 'A1' : Math.max(W, H) > 500 ? 'A2' : 'A3';
     const prims = d.prims.map(p => p.t === 'fill' && p.hex && p.hex !== '#000000' ? { ...p, rgb: [1, 3, 5].map(i => parseInt(p.hex.slice(i, i + 2), 16)) } : p);
+    if (prims.length < 20) throw new Error(`${path.basename(dxf)} has almost nothing to plot (${prims.length} items): not filed with an empty PDF`);
     const pdf = dxf.replace(/\.dxf$/i, '.pdf'); fs.writeFileSync(pdf, await require('./pdfout').toPdfPages([{ prims, bounds: b, page }], { title: path.basename(dxf, '.dxf') })); return pdf;
   }
 
@@ -808,4 +820,15 @@ FINAL REPLY: JSON only, nothing else: {"final":"<file name of the DXF to issue, 
   }));
 }
 
-module.exports = { register, ensureDrafter, parseEml, parseMsg, EMAIL_SYSTEM, AGENTS };
+// files an email attachment into a job folder once: Outlook hands over a second drag of the same file as "name (2).xlsx", so the
+// "(2)" is taken off, and a file with the same contents already in the folder (under any name) is used instead of a copy
+function fileOnce(src, out, name) {
+  const clean = name.replace(/\s\(\d{1,2}\)(\.[^.]+)$/, '$1'), dst = path.join(out, clean);
+  try { const buf = fs.readFileSync(src), sha = (b) => require('crypto').createHash('sha1').update(b).digest('hex'), mine = sha(buf);
+    for (const f of fs.readdirSync(out)) { const p = path.join(out, f); try { const st = fs.statSync(p); if (st.isFile() && st.size === buf.length && sha(fs.readFileSync(p)) === mine) return p; } catch {} }
+    if (!fs.existsSync(dst)) { fs.writeFileSync(dst, buf); return dst; }
+  } catch {}
+  return dst;   // a different file already has this name: left alone, never overwritten
+}
+
+module.exports = { fileOnce, register, ensureDrafter, parseEml, parseMsg, EMAIL_SYSTEM, AGENTS };

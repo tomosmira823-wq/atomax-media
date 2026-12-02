@@ -121,3 +121,22 @@ console.log('bcd ok: no overlapping or crossing cables');
   assert.strictEqual(fs.readdirSync(path.join(d, 'Archive')).length, 5);
   console.log('archive ok: drafts and superseded copies moved, other drawings left');
 }
+// National Grid BCD (X021226): energised fills are the template's DOTS hatch (readable text on top, not a solid block), a big board's
+// outgoing cables go over 2-4 smaller sheets rather than one A0, and the PDF has the drawing on it
+{
+  const fs = require('fs'), path = require('path'), assert = require('assert'), m = require('../src/dxfmaker'), os = require('os'), d = fs.mkdtempSync(path.join(os.tmpdir(), 'ngbcd-'));
+  const ways = Array.from({ length: 14 }, (_, i) => ({ no: `C${String(i + 1).padStart(3, '0')}`, from: 'LVAC-01', to: `DB-${String(i + 1).padStart(2, '0')}`, type: 'XLPE/SWA/LSZH', cores: '4', size: '16', length: '30' }));
+  const sp = { kind: 'bcd', style: 'ng', title: 'LVAC BLOCK CABLE DIAGRAM\nHARTLEY MOOR 132kV', drawingNumber: 'X021226-01-71-0001', revision: 'P01', people: { drawn: 'DM', checked: 'TM', approved: 'TM' },
+    nodes: [{ tag: 'ST1', label: 'STATION TRANSFORMER ST1', energised: true }, { tag: 'LVAC-01', label: 'NEW LVAC BOARD', energised: true }, ...ways.map(w => ({ tag: w.to, label: 'DISTRIBUTION BOARD ' + w.to }))],
+    cables: [{ no: 'C000', from: 'ST1', to: 'LVAC-01', type: 'XLPE/SWA/LSZH', cores: '4', size: '240', length: '25' }, ...ways] };
+  const r = m.make(sp, d, 'X021226-01-71-0001_P01', { exact: true, archivePrefix: 'X021226-01-71-0001', border: 'ng' });
+  const f0 = r.files[0]; assert.ok(f0.sheets >= 2 && f0.pages.length === f0.sheets, '14 outgoing ways go over more than one sheet: ' + f0.sheets);
+  assert.ok(['A3', 'A2', 'A1'].includes(f0.page), 'a smaller border, not A0: ' + f0.page);
+  const dxf = fs.readFileSync(r.path, 'utf8');
+  assert.ok(/\nDOTS\r?\n/.test(dxf), 'energised fills are the DOTS hatch');
+  (async () => { const pdfs = await require('../src/pdfout').writePdfs(r); const pdf = (pdfs || [])[0] || r.path.replace(/\.dxf$/, '.pdf'); assert.ok(fs.existsSync(pdf), 'a PDF');
+    const info = require('child_process').execFileSync('pdfinfo', [pdf]).toString(), n = +(info.match(/Pages:\s+(\d+)/) || [])[1]; assert.strictEqual(n, f0.sheets, 'a page per sheet');
+    const txt = require('child_process').execFileSync('pdftotext', [pdf, '-']).toString(); assert.ok(/DB-14/.test(txt) && /CONTINUED/.test(txt), 'the drawing is on the pages: ' + txt.slice(0, 200));
+    console.log('national grid bcd pdf ok:', n, 'pages'); })().catch(e => { console.error(e); process.exit(1); });
+  console.log('national grid bcd ok:', f0.sheets, 'sheets on', f0.border, ', DOTS fills');
+}

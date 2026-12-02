@@ -55,6 +55,11 @@ async function fill(templateFile, job, head, rfis) {
     for (const [col, val] of Object.entries(cells)) x = setCell(x, `${col}${row}`, val);
   });
   // rows beyond the RFIs stay as the template left them (RFI-0nn with nothing against it)
+  // the summary's counts carry their values too, so a preview (Outlook, Explorer, a PDF) shows the real numbers, not 0, before Excel recalculates
+  const isOpen = (r) => !/closed|answered/i.test(r.status || ''), pr = (r) => String(r.priority || 'Medium').toUpperCase();
+  const cached = { D4: rfis.length, D5: rfis.filter(isOpen).length };
+  ['LOW', 'MEDIUM', 'HIGH'].forEach((p, i) => { const all = rfis.filter(r => pr(r) === p), op = all.filter(isOpen).length; cached['D' + (7 + i)] = all.length; cached['E' + (7 + i)] = op; cached['F' + (7 + i)] = all.length - op; });
+  for (const [ref, n] of Object.entries(cached)) x = x.replace(new RegExp(`(<c r="${ref}"[^>]*>\\s*<f>[^<]*</f>\\s*)(<v>[^<]*</v>)?`), (m, a) => `${a}<v>${n}</v>`);
   zip.file(name, x);
   // formulas (counts in the summary) recalculate when Excel opens the file
   try { const wb = await zip.file('xl/workbook.xml').async('string'); if (!/fullCalcOnLoad/.test(wb)) zip.file('xl/workbook.xml', wb.replace(/<calcPr([^>]*)\/>/, '<calcPr$1 fullCalcOnLoad="1"/>')); } catch {}

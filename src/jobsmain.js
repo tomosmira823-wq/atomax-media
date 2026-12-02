@@ -151,7 +151,7 @@ function register({ ipcMain, HANDLERS, BIZ, claudeFull, getAgents }) {
       : k.agent === 'Lex' ? `${k.verb} ${title} for job ${job.number}${num ? ` (document ${num})` : ''} from the job's inputs and the approved master device list. House template from your skill.`
       : `${k.verb} ${title} for job ${job.number}${num ? ` (document ${num})` : ''} from the job's inputs.`;
     let carry = null, noCarry = ''; if (k.agent === 'Wren' || k.agent === 'Lex' || k.kind === 'rfi') { try { const C = require('./carryover'), fl = jobFiles(jobId), e = C.earlierVersion(d, fl), own = sourceFor(d, fl); if (e && !(k.kind === 'rfi' && desk.load(jobId).rfiCarriedFrom === e.abs) && !(k.kind !== 'rfi' && (own.docx || own.xlsx))) carry = e.name; else noCarry = `${fl.length} files listed; ` + C.whyNot(d, fl); } catch (err) { noCarry = 'could not look: ' + String(err && err.message || err); } }
-    const want = k.kind === 'bcd' ? 'cable schedule instrument index io list bcd' : k.kind === 'sld' ? 'single line sld load schedule cable schedule protection' : k.kind === 'earthing' ? 'earthing cable schedule' : k.kind === 'schedule' ? 'cable schedule instrument index io list' : title;
+    const want = k.kind === 'bcd' ? 'cable schedule instrument index io list bcd' : k.kind === 'sld' ? 'single line sld load schedule cable schedule protection' : k.kind === 'earthing' ? 'earthing cable schedule' : k.kind === 'schedule' ? 'cable schedule instrument index io list load list' : `${title} scope of works load list cable schedule specification`;   // a calc or report is worked from the job's main inputs, not only files named like it (X021226: "Design report" found nothing and Wren had nothing to write from)
     // Wren also reads Word files (an earlier version of the same document is the best input there is); a Word file and its own PDF are one input, the Word one
     let inputPaths = job.folder ? BIZ.projects.relevantFiles(job.id, title + ' ' + want, { exts: ['.pdf', '.xlsx', '.xlsm', '.csv', ...(k.agent === 'Wren' ? ['.docx'] : [])], max: 8 }) : [];
     const stem = (p) => path.basename(p).replace(/\.[^.]+$/, '').toLowerCase();
@@ -223,6 +223,9 @@ function register({ ipcMain, HANDLERS, BIZ, claudeFull, getAgents }) {
     // a document handed over from earlier work under another number: issued as it is under this row's number (see carryover.js)
     // only for a first issue: once the row has its own file (made, or issued under its number) or a revision is asked for, the handed-over copy is history
     if ((k.agent === 'Wren' || k.agent === 'Lex' || k.kind === 'rfi') && !revision) { const own = sourceFor(d, jobFiles(jobId)); if (!(own.docx || own.xlsx) || k.kind === 'rfi') { const c = await carryOver(jobId, d, k, people); if (c) return c; } }
+    // a TBC row gets its QS 006 number now, before anything is made: every file is named and titled with the real number from the
+    // first make (never "TBC-LIST-06 - RFI REGISTER" or "P01 Protection settings schedule"), whichever agent or route makes it
+    no = desk.numberTbc(jobId, no);   // numbered before anything is made: no TBC file names
     if (k.kind === 'rfi') {   // the job's RFIs, on the Atomax RFI register under this row's number
       if (!(desk.load(jobId).rfis || []).length) throw new Error('There are no RFIs on this job yet: raise them on Inputs & setup (or ask Eli), then make the register.');
       const file = await desk.writeRfiRegister(jobId, { templateDir: BIZ.projects.templateDir(), people: people || {} }); if (!file) throw new Error('The RFI register needs the job folder linked first.');

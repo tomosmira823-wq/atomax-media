@@ -208,6 +208,16 @@ function tidyRows(id) {
   return moves;
 }
 // a row gets its real number (Dex numbered a TBC drawing from the register / QS 006 when he made it): its work and comments follow it
+// a row still on a TBC number gets its real QS 006 number (the next free one for its type) before anything is made or written under it,
+// so no file in the job folder is ever called TBC-...; returns the number the row has now
+function numberTbc(id, no) {
+  if (!/^TBC-/i.test(String(no || ''))) return no;
+  try { const job = jobOf(id), d = (job.drawings || []).find(x => x.no === no); if (!d) return no;
+    const pre = proposeNumber(job, `${d.type || ''} ${d.title || ''}`, [], id, [], true);
+    if (pre && /^X\d{5,6}-/i.test(pre) && !job.drawings.some(x => x.no.toUpperCase() === pre.toUpperCase()) && renameRow(id, no, pre)) return pre;
+  } catch {}
+  return no;
+}
 function renameRow(id, from, to) {
   const job = jobOf(id); if (!job || !from || !to || from === to) return false; const r = job.drawings.find(x => x.no === from); if (!r) return false;
   if (job.drawings.some(x => x !== r && x.no.toUpperCase() === String(to).toUpperCase())) return false;   // that number is another row: tidyRows merges those
@@ -286,10 +296,21 @@ function addDeliverables(id, list, opts = {}) {
 }
 
 // ---------- inputs and RFIs ----------
-function addInputs(id, { inputs = [], missing = [], questions = [], fromEmail = '' }) {
+function addInputs(id, { inputs = [], missing = [], questions = [], fromEmail = '', received = [] }) {
   const d = load(id);
   for (const x of inputs) { if (!x || !x.name) continue; const old = d.inputs.find(i => i.name.toLowerCase() === String(x.name).toLowerCase()); if (old) { if (x.rev) old.rev = x.rev; old.received = today(); } else d.inputs.push({ name: String(x.name), rev: String(x.rev || ''), what: String(x.what || ''), received: today(), from: fromEmail }); }
-  const ask = [...missing.map(m => 'Please send: ' + m), ...questions];
+  // never asked of the client: something that has already come (it is in the job folder, or was received), and Atomax's own business
+  // (our numbering, area codes, title blocks, fees, quotes, orders): those are for Tom, not an RFI
+  let have = []; try { const job = jobOf(id), P = require('./projects').load(job.id); have = [...((P && P.files) || []).map(f => f.rel.split(/[\\/]/).pop().replace(/\.[^.]+$/, '')), ...d.inputs.filter(i => i.received).map(i => i.name)]; } catch {}
+  have.push(...received.map(n => String(n).replace(/\.[^.]+$/, '')));
+  const ours = /\barea code\b|atomax (drawing |document )?number|\bnumbering\b|title block requirement|fee proposal|\bquotation\b|purchase order|\border (to proceed|confirm)|priced scope/i;
+  const STOP = new Set(['the', 'a', 'an', 'of', 'for', 'to', 'and', 'please', 'send', 'latest', 'copy', 'current', 'full', 'any', 'with', 'from', 'on', 'in', 'x']);
+  const words = (t) => String(t || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/^x\d{5,6}\s*-\s*/, '').split(/[^a-z0-9]+/).filter(w => w.length > 1 && !STOP.has(w));
+  const already = (m) => { const want = words(m); return want.length > 0 && have.some(h => { const got = new Set(words(h)); return sameAsk(h, m) || want.every(w => got.has(w) || got.has(w.replace(/s$/, ''))); }); };
+  const fromTom = !fromEmail || /^Tom\b/i.test(fromEmail);   // Tom asked for it himself: raised as he wrote it
+  const keepQ = (q) => fromTom || !ours.test(String(q || ''));
+  d.notAsked = [...(d.notAsked || []), ...missing.filter(already).map(m => ({ q: m, why: 'already received', at: today() })), ...questions.filter(q => !keepQ(q)).map(q => ({ q: String(q), why: "Atomax's own business: for Tom, not the client", at: today() }))].slice(-60);
+  const ask = [...missing.filter(m => !already(m)).map(m => 'Please send: ' + m), ...questions.filter(keepQ)];
   for (const q of ask) { const t = String(q || '').trim(); if (!t || d.rfis.some(r => sameAsk(r.q, t))) continue; d.rfis.push({ no: nextRfiNo(d.rfis), q: t, status: 'Draft', raised: today(), answer: '', from: fromEmail }); }
   return save(id, d);
 }
@@ -297,8 +318,8 @@ function addInputs(id, { inputs = [], missing = [], questions = [], fromEmail = 
 function nextRfiNo(rfis) { const nums = (rfis || []).map(r => String(r.no || '').match(/^RFI-(\d+)$/i)).filter(Boolean); const pad = nums.length ? Math.max(...nums.map(m => m[1].length)) : 3; return 'RFI-' + String(Math.max(0, ...nums.map(m => +m[1])) + 1).padStart(pad, '0'); }
 // the same question asked twice in other words ("Please send: Bustleholm deliverables list" / "Please send the Bustleholm deliverables
 // list from 19 Oct") is one RFI: the words that carry meaning mostly overlap
-const askWords = (q) => new Set(String(q || '').toLowerCase().replace(/please (send|confirm|provide|advise)|can you|could you|at its latest revision|if (possible|you can)/g, ' ').split(/[^a-z0-9&]+/).filter(w => w.length > 1 && !/^(the|and|for|of|to|a|an|in|on|from|is|are|be|it|its|this|that|with|any|do|does|not|have|has|we|you|your|our|us|what|which|do|yet|one|list)$/.test(w)));
-function sameAsk(a, b) { const A = askWords(a), B = askWords(b); if (!A.size || !B.size) return String(a).toLowerCase() === String(b).toLowerCase(); let both = 0; for (const w of A) if (B.has(w)) both++; const small = Math.min(A.size, B.size); return both >= 2 && both / small >= 0.75; }
+const askWords = (q) => new Set(String(q || '').toLowerCase().replace(/please (send|confirm|provide|advise)|can you|could you|at its latest revision|if (possible|you can)/g, ' ').split(/[^a-z0-9&]+/).filter(w => w.length > 1 && !/^(the|and|for|of|to|a|an|in|on|from|is|are|be|it|its|this|that|with|any|do|does|not|have|has|we|you|your|our|us|what|which|do|yet|one|list|if|not|or|as)$/.test(w)));
+function sameAsk(a, b) { const A = askWords(a), B = askWords(b); if (!A.size || !B.size) return String(a).toLowerCase() === String(b).toLowerCase(); let both = 0; for (const w of A) if (B.has(w)) both++; const small = Math.min(A.size, B.size); return (both >= 2 && both / small >= 0.75) || (both >= 3 && both / small >= 0.6); }
 // what the client was asked for has turned up (on file, or sent): the RFI closes itself
 function closeRfisFor(id, need, where = '') {
   const d = load(id); let n = 0; const want = String(need || '').trim(); if (!want) return 0;
@@ -433,18 +454,19 @@ function view(id) {
 }
 // the RFI register on the house template, kept in the job folder (003 Technical Queries / 9.3 RFI) and rewritten whenever the RFIs change:
 // Eli's questions from emails and scope documents land in it as soon as he raises them. Numbered <job>-<area>-01-01-0003 like the template.
+const ddmmyyOf = (t) => { const d = new Date(t); return isNaN(d) ? String(t) : [d.getDate(), d.getMonth() + 1, d.getFullYear() % 100].map(v => String(v).padStart(2, '0')).join('/'); };
 async function writeRfiRegister(id, { templateDir = '', people = {} } = {}) {
   const job = jobOf(id), d = load(id); if (!job || !job.folder || !fs.existsSync(job.folder) || !(d.rfis || []).length) return '';
   const dir = BIZ.outputDirFor(id, 'rfi') || path.join(job.folder, '003 Technical Queries'); fs.mkdirSync(dir, { recursive: true });
   const area = (d.area || '').trim() || '0000';
   const row = (job.drawings || []).find(r => /\b(rfi|request for information|technical quer(y|ies))\b/i.test(r.title || '') && /\b(register|log|list|schedule)\b/i.test(r.title || ''));   // the job's own RFI register row, when it has one
-  const docNo = row ? row.no : `${job.number}-${area}-01-01-0003`;
+  const docNo = row ? numberTbc(id, row.no) : `${job.number}-${area}-01-01-0003`;
   const carried = d.rfiRegisterFile && path.dirname(d.rfiRegisterFile) === dir ? path.basename(d.rfiRegisterFile) : '';   // a register brought over from a handoff: replaced by this one, to Archive
   const prev = fs.readdirSync(dir).filter(n => (/RFI REGISTER.*\.xlsx$/i.test(n) || n === carried) && !/^~\$/.test(n));
   const rev = d.rfiRegisterRev || 'P01';
   const file = path.join(dir, `${docNo} - RFI REGISTER ${rev}.xlsx`);
   const R = require('./rfireg'), tpl = R.templatePath(templateDir);
-  const buf = await R.fill(tpl, job, { docNo, compiledBy: people.drawn || d.rfiCompiledBy || 'Eli (Atomax-UK)', revision: rev, issueDate: d.rfiRegisterIssued || undefined, discipline: d.disc === '05' ? 'E&I' : 'Electrical', issueTo: job.client || '' }, d.rfis.map(r => ({ ...r, to: r.to || job.client || '' })));
+  const buf = await R.fill(tpl, job, { docNo, compiledBy: people.drawn || d.rfiCompiledBy || 'Eli (Atomax-UK)', revision: rev, issueDate: d.rfiRegisterIssued ? ddmmyyOf(d.rfiRegisterIssued) : undefined, discipline: d.disc === '05' ? 'E&I' : 'Electrical', issueTo: (d.askedBy && d.askedBy.company) || job.client || '' }, d.rfis.map(r => ({ ...r, to: r.to || (d.askedBy && d.askedBy.company) || job.client || '' })));   // to whoever asked for the work
   for (const n of prev) if (path.join(dir, n) !== file && !/\(archive\)/i.test(n)) { try { const a = path.join(dir, 'Archive'); fs.mkdirSync(a, { recursive: true }); fs.renameSync(path.join(dir, n), path.join(a, n)); } catch {} }   // an older copy under another name goes to Archive
   fs.writeFileSync(file, buf); d.rfiRegisterFile = file; d.rfiRegisterIssued = d.rfiRegisterIssued || new Date().toISOString(); save(id, d);
   return file;
@@ -480,4 +502,4 @@ function borderFor(job) {
 }
 
 const saveRaw = (id, d) => save(id, d);
-module.exports = { sameDeliverable, dwords, titleFor, closeRfisFor, sameAsk, writeRfiRegister, kindTag, GROUPS, setCount, setBase, setScopeNotes, tidyRows, kindKey, renameRow, setBorder, borderFor, saveRaw, setNumbering, init, load, getRules, setRules, addCorrection, clientProfile, titleBlockFor, findRegisters, readRegister, checkRegister, makeRegister, proposeNumber, addDeliverables, addInputs, saveRfi, addComments, saveCrs, buildMaster, exportMaster, importMaster, approveMaster, context, view, exportSheet, masterOf, MASTER_SYSTEM, RULES_FILE };
+module.exports = { numberTbc, sameDeliverable, dwords, titleFor, closeRfisFor, sameAsk, writeRfiRegister, kindTag, GROUPS, setCount, setBase, setScopeNotes, tidyRows, kindKey, renameRow, setBorder, borderFor, saveRaw, setNumbering, init, load, getRules, setRules, addCorrection, clientProfile, titleBlockFor, findRegisters, readRegister, checkRegister, makeRegister, proposeNumber, addDeliverables, addInputs, saveRfi, addComments, saveCrs, buildMaster, exportMaster, importMaster, approveMaster, context, view, exportSheet, masterOf, MASTER_SYSTEM, RULES_FILE };

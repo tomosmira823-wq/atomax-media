@@ -176,6 +176,7 @@ const step = (name, fn) => { try { const r = fn(); if (r && r.then) return r.the
     assert.ok(global.__editSeen && /70-0001_P01\.dxf/.test(global.__editSeen), 'told the current drawing: ' + global.__editSeen);
     const now = fs.readFileSync(path.join(dir74, 'X071126-01-70-0001_P01.dxf'), 'utf8'); assert.ok(/EDITED BY DEX/.test(now), 'the edit is in the filed drawing');
     assert.ok(fs.existsSync(path.join(dir74, 'X071126-01-70-0001_P01.pdf')), 'PDF beside it');
+    { const t = require('child_process').execFileSync('pdftotext', [path.join(dir74, 'X071126-01-70-0001_P01.pdf'), '-']).toString(); assert.ok(/EDITED BY DEX/.test(t) && t.replace(/\s/g, '').length > 200, 'the PDF shows the drawing, not an empty layout: ' + t.slice(0, 120)); }
     const arch = fs.readdirSync(path.join(dir74, 'Archive')); assert.ok(arch.some(f => f.endsWith('.dxf') && fs.readFileSync(path.join(dir74, 'Archive', f)).equals(before)), 'the drawing before the edit is in Archive, unchanged');
     assert.ok(r.given && r.given.agent && r.given.agent.steps.length >= 2, 'steps recorded: ' + JSON.stringify(r.given && r.given.agent));
     assert.ok((r.given.warnings || []).some(w => /Still wrong: nothing/.test(w)));
@@ -685,6 +686,36 @@ const step = (name, fn) => { try { const r = fn(); if (r && r.then) return r.the
       assert.ok(!fs.existsSync(path.join(USER, 'dxf-made')) || !fs.readdirSync(path.join(USER, 'dxf-made')).some(f => /^X021226/.test(f)), 'nothing in the app folder');
     } finally { fs.renameSync(moved, fol); }
     return rowsOf(job2.id).map(r => r.no).join(', ');
+  });
+  await step('National Grid test job: Tom makes every row, and every file in the folder is looked at: numbered for the job (no TBC names), PDFs with something on them, the register dated and issued to the client who asked, nothing twice', async () => {
+    const job = BIZ.data().jobs.find(j => j.number === 'X021226'), fol = job.folder, rows = () => BIZ.data().jobs.find(j => j.id === job.id).drawings;
+    global.__match = null; global.__chat = null;
+    { const dd = require(path.join(ROOT, 'jobdesk.js')).load(job.id); dd.askedBy = { company: 'Northgate Power', name: 'Sarah Whitfield' }; require(path.join(ROOT, 'jobdesk.js')).saveRaw(job.id, dd); }
+    const made = {}, errs = {};
+    for (const r of rows().slice()) {
+      const t = r.title;
+      if (/calc|report|request/i.test(t)) global.__o365 = [() => JSON.stringify({ say: 'Written.', document: { documentTitle: t, projectDetails: [], sections: [{ content: [{ type: 'heading1', text: 'Results' }, { type: 'paragraph', text: 'Worked from the load list Rev B and the client cable schedule C02.' }] }] } })];
+      else if (/schedule/i.test(t)) global.__o365 = [() => JSON.stringify({ say: 'Made.', workbook: { sheets: [{ name: 'Schedule', columns: [{ header: 'Cable No' }, { header: 'From Tag' }, { header: 'To Tag' }], rows: [['C001', 'LVAC', 'DB1'], ['C002', 'LVAC', 'DB2']] }] } })];
+      else global.__o365 = null;
+      try { const m = await call('jobs:make', { jobId: job.id, no: r.no, people: { drawn: 'DM', checked: 'TM', approved: 'TM' } }); made[t] = m; } catch (e) { errs[t] = e.message; }
+      if (/calc|report/i.test(t)) assert.ok(/Load List Rev B/i.test(global.__o365Asked || '') && /Scope of Works/i.test(global.__o365Asked || ''), `${t}: Wren is given the load list and the scope: ` + String(global.__o365Asked || '').slice(0, 400));
+      global.__o365 = null;
+    }
+    const all = []; const walk = (d) => { for (const e of fs.readdirSync(d, { withFileTypes: true })) { const p = path.join(d, e.name); if (e.isDirectory()) { if (!/^Archive$/i.test(e.name)) walk(p); } else all.push(p); } }; walk(fol);
+    const ours = all.filter(p => !/email|correspond|incoming|received|client/i.test(path.relative(fol, p)) && !/hartley|enquiry|scope of works|load list|client cable/i.test(path.basename(p)));
+    const bad = ours.filter(p => /^TBC-|^P0\d\s/i.test(path.basename(p)) || !/^X021226-/.test(path.basename(p)));
+    assert.deepStrictEqual(bad.map(p => path.relative(fol, p)), [], 'every file we made carries this job\'s number');
+    assert.ok(!all.some(p => /\s\(\d\)\.[a-z]+$/i.test(p)), 'no "(2)" copies: ' + all.filter(p => /\(\d\)\./.test(p)).map(p => path.basename(p)));
+    for (const p of ours.filter(p => /\.pdf$/i.test(p))) { const txt = require('child_process').execFileSync('pdftotext', [p, '-']).toString(); assert.ok(txt.replace(/\s/g, '').length > 40, 'something on ' + path.basename(p) + ': ' + txt.slice(0, 80)); }
+    const reg = all.find(p => /RFI REGISTER.*\.xlsx$/i.test(p)); assert.ok(reg, 'a register was written');
+    const K = require(path.join(ROOT, 'checker.js')), txt = K.sheetsAsText(K.readXlsx(fs.readFileSync(reg)), 8000);
+    assert.ok(/Issue Date : \| B:\d\d\/\d\d\/\d\d\b/.test(txt), 'dated dd/mm/yy: ' + txt.slice(0, 600));
+    assert.ok(/E:Northgate Power/.test(txt) && !/E:National Grid/.test(txt), 'issued to the client who asked');
+    assert.ok(!/area code|fee proposal|numbering/i.test(txt), 'no internal questions in the register');
+    const want = rows().filter(r => /calc|report|schedule|single line|block cable/i.test(r.title));
+    for (const r of want) assert.ok(!errs[r.title], `${r.title} failed: ${errs[r.title]}`);
+    for (const r of want) assert.ok(all.some(p => path.basename(p).toUpperCase().startsWith(r.no.toUpperCase())), `${r.title} (${r.no}) has a file in the folder: ` + JSON.stringify(made[r.title] || errs[r.title] || '').slice(0, 300));
+    return ours.map(p => path.relative(fol, p)).join(' | ');
   });
   if (global.__mock) { global.__mock.srv.close(); console.log('agent turns served:', global.__agentTurns.length, '| Wren/Lex agent runs:', global.__officeSeen || 0, '| Eli agent chats:', global.__eliLooked || 0, '| checks seen by the agent:', String(global.__lastChecks || '').slice(0, 300)); }
   console.log(process.exitCode ? 'E2E FAILED' : 'e2e northwich ok'); fs.rmSync(TMP, { recursive: true, force: true }); process.exit(process.exitCode || 0);

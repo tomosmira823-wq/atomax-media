@@ -360,7 +360,7 @@ export function initJobsUI({ api, getAgents, openIssue, onWorkOn }) {
       if (P.agent === 'Dex' || P.carry) {
         people = Object.fromEntries(['drawn', 'checked', 'approved'].map(k => [k, box.querySelector('#jp_' + k).value.trim().toUpperCase()]));
         if (!people.drawn) { const f = box.querySelector('#jp_drawn'); f.focus(); f.classList.add('need'); f.placeholder = 'who drew it'; return; }
-        try { localStorage.setItem('amo.people', JSON.stringify(people)); } catch {}
+        try { localStorage.setItem('amo.people.' + O.job.id, JSON.stringify(people)); localStorage.setItem('amo.people', JSON.stringify({ drawn: people.drawn || '' })); } catch {}   // remembered per job; only the drawer's initials carry to another job
       }
       act(() => api.jobs.make({ jobId: O.job.id, no, request, skills, people }), `${no}: ${P.agent} is on it…`);
     };
@@ -454,7 +454,8 @@ export function initJobsUI({ api, getAgents, openIssue, onWorkOn }) {
       } catch (err) { $('#emAMsg').textContent = clean(err); }
     };
   }
-  function lastPeople() { try { return JSON.parse(localStorage.getItem('amo.people') || '{}') || {}; } catch { return {}; } }
+  // the initials last used ON THIS JOB; a new job starts with only the drawer's own initials (a checker from another job's title block never carries over)
+  function lastPeople() { try { const own = JSON.parse(localStorage.getItem('amo.people.' + (O && O.job && O.job.id)) || 'null'); if (own) return own; const last = JSON.parse(localStorage.getItem('amo.people') || '{}') || {}; return { drawn: last.drawn || '' }; } catch { return {}; } }
   function wireFiles(el) {
     el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => { const no = (b.closest('.jbrow') || {}).dataset ? b.closest('.jbrow').dataset.no : ''; const items = ((O && O.desk.crs) || []).filter(c => no && c.doc === no); showPdf(b.dataset.open, { no, items, title: no ? `${no} · ${base(b.dataset.open)}` : '' }); });
     el.querySelectorAll('[data-reveal]').forEach(b => b.onclick = (e) => { e.stopPropagation(); api.showItem(b.dataset.reveal); });
