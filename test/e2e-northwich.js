@@ -453,6 +453,7 @@ const step = (name, fn) => { try { const r = fn(); if (r && r.then) return r.the
   });
   // Eli's scope reply with a quote inside a title (8" gas main) is read all the same, and a register row comes from it
   global.__scopeBad = true;
+  { const dd = desk.load(job2.id); dd.scopeRead = []; desk.saveRaw(job2.id, dd); }   // read as a new scope document (the same file dropped again is skipped as read)
   const F4 = await call('jobs:fileIn', { jobId: job2.id, paths: [path.join(drop, 'Atomax-UK Scope of Works - ENQ10560.docx')] }).catch(e => ({ errors: [String(e)] }));
   await step('a scope reply with a quote inside a title is still read (no JSON position error on the desk)', async () => { assert.ok(!(F4.errors || []).some(x => /scope documents/.test(x)), JSON.stringify(F4.errors)); const O = await call('jobs:overview', { jobId: job2.id }); assert.ok(O.rows.some(r => /8" gas main/.test(r.title)), O.rows.map(r => r.title).join(' | ')); assert.ok(!JSON.stringify(O.desk.scope || {}).includes('could not read'), JSON.stringify(O.desk.scope)); });
   global.__scopeBad = false;
@@ -640,8 +641,50 @@ const step = (name, fn) => { try { const r = fn(); if (r && r.then) return r.the
     const C = await call('jobs:fileIn', { jobId: job.id, paths: [drop] });
     assert.strictEqual(rows().length, 8, 'a third run adds nothing: ' + JSON.stringify(rows().map(r => r.title)));
     assert.ok(C.skipped.some(x => /email already read/.test(x)), 'the email is not read a third time');
-    global.__eliEmail = null; global.__scopeReply = null;
+    global.__eliEmailHM = global.__eliEmail; global.__scopeReplyHM = global.__scopeReply; global.__eliEmail = null; global.__scopeReply = null;
     return rows().map(r => r.no).join(', ');
+  });
+  await step('National Grid test job: Tom removes a row, drops the email in again, adds it back, deletes the job and makes it again, moves the folder: no wrong numbers, nothing twice, a moved folder stops with a plain message', async () => {
+    const job0 = BIZ.data().jobs.find(j => j.number === 'X021226'), fol = job0.folder, drop = path.join(TMP, 'hartley-drop');
+    const rowsOf = (id) => (BIZ.data().jobs.find(j => j.id === id) || { drawings: [] }).drawings;
+    const sldOf = (id) => rowsOf(id).find(r => /single line/i.test(r.title));
+    global.__match = null; global.__chat = null; global.__eliEmail = null; global.__scopeReply = null;
+    // made: Dex's spec carries another job's number (X071126): the drawing is numbered for this job
+    const m1 = await call('jobs:make', { jobId: job0.id, no: sldOf(job0.id).no, people: { drawn: 'DM', checked: 'TM', approved: 'TM' } });
+    assert.ok((m1.files || []).every(f => /^X021226-/.test(path.basename(f))), 'numbered for this job: ' + (m1.files || []).map(f => path.basename(f)));
+    // Eli removes the SLD; the email and scope dropped again are both recognised as read: nothing comes back
+    global.__chat = { reply: 'Removed.', actions: [{ do: 'remove', no: sldOf(job0.id).no }] }; await call('eli:chat', { jobId: job0.id, text: 'remove the SLD' });
+    assert.strictEqual(rowsOf(job0.id).length, 7);
+    const F = await call('jobs:fileIn', { jobId: job0.id, paths: [drop] });
+    assert.ok(F.skipped.some(x => /email already read/.test(x)) && F.skipped.some(x => /scope document already read/.test(x)), JSON.stringify(F.skipped));
+    assert.strictEqual(rowsOf(job0.id).length, 7, 'nothing added by dropping it again: ' + JSON.stringify(rowsOf(job0.id).map(r => r.title)));
+    // Eli adds it back and it is made again: this job's number, one SLD row
+    global.__chat = { reply: 'Added.', actions: [{ do: 'add', type: 'SLD', title: 'LVAC single line diagram (new board)', qty: 1 }] }; await call('eli:chat', { jobId: job0.id, text: 'add the SLD back' }); global.__chat = null;
+    assert.strictEqual(rowsOf(job0.id).filter(r => /single line/i.test(r.title)).length, 1);
+    const m2 = await call('jobs:make', { jobId: job0.id, no: sldOf(job0.id).no, people: { drawn: 'DM', checked: 'TM', approved: 'TM' } });
+    assert.ok((m2.files || []).every(f => /^X021226-01-70-/.test(path.basename(f))), (m2.files || []).map(f => path.basename(f)).join(', '));
+    // the job deleted and made again on the same folder: the email read afresh, 8 rows, the drawings on file picked up by number, nothing twice
+    await call('biz:jobDelete', { id: job0.id });
+    require(path.join(ROOT, 'business.js')).saveJob(BIZ.data(), { number: 'X021226', name: 'Test Project', client: 'National Grid', folder: fol }); BIZ.store.save();
+    const job2 = BIZ.data().jobs.find(j => j.number === 'X021226');
+    global.__eliEmail = global.__eliEmailHM; global.__scopeReply = global.__scopeReplyHM;
+    const F2 = await call('jobs:fileIn', { jobId: job2.id, paths: [drop] }); await call('jobs:overview', { jobId: job2.id });
+    global.__eliEmail = null; global.__scopeReply = null;
+    assert.ok(!F2.skipped.some(x => /already read/.test(x)), 'a new job reads them: ' + JSON.stringify(F2.skipped));
+    const R2 = rowsOf(job2.id); assert.strictEqual(R2.length, 8, JSON.stringify(R2.map(r => r.no + ' ' + r.title)));
+    assert.strictEqual(new Set(R2.map(r => r.no)).size, 8, 'no number twice');
+    const m3 = await call('jobs:make', { jobId: job2.id, no: sldOf(job2.id).no, people: { drawn: 'DM', checked: 'TM', approved: 'TM' } });
+    assert.ok((m3.files || []).every(f => /^X021226-01-70-0001_P01\./.test(path.basename(f))), 'the same drawing, still P01 (never issued): ' + (m3.files || []).map(f => path.basename(f)));
+    // the folder moved: the job page says so and Make stops with a plain message, nothing lands in the app's own folder
+    const moved = fol + ' (moved)'; fs.renameSync(fol, moved);
+    try {
+      const ov = await call('jobs:overview', { jobId: job2.id }); assert.strictEqual(ov.job.folderMissing, true);
+      const bcd = rowsOf(job2.id).find(r => /block cable/i.test(r.title));
+      const m4 = await call('jobs:make', { jobId: job2.id, no: bcd.no, people: {} }).then(r => ({ r }), e => ({ err: e.message }));
+      assert.ok(m4.err && /not where it was/.test(m4.err), 'stopped: ' + JSON.stringify(m4).slice(0, 300));
+      assert.ok(!fs.existsSync(path.join(USER, 'dxf-made')) || !fs.readdirSync(path.join(USER, 'dxf-made')).some(f => /^X021226/.test(f)), 'nothing in the app folder');
+    } finally { fs.renameSync(moved, fol); }
+    return rowsOf(job2.id).map(r => r.no).join(', ');
   });
   if (global.__mock) { global.__mock.srv.close(); console.log('agent turns served:', global.__agentTurns.length, '| Wren/Lex agent runs:', global.__officeSeen || 0, '| Eli agent chats:', global.__eliLooked || 0, '| checks seen by the agent:', String(global.__lastChecks || '').slice(0, 300)); }
   console.log(process.exitCode ? 'E2E FAILED' : 'e2e northwich ok'); fs.rmSync(TMP, { recursive: true, force: true }); process.exit(process.exitCode || 0);

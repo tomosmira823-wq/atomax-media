@@ -118,7 +118,7 @@ function register({ ipcMain, HANDLERS, BIZ, claudeFull, getAgents }) {
     const crsNow = desk.load(jobId).crs || [];
     const rows = job.drawings.filter(d => !/cancel|superseded/i.test(d.status)).map(d => { const src = sourceFor(d, files), k = kindOf(d); const reserved = !d.rev && !src.dxf && !src.dwg && !src.pdf && !dl[d.no] && !/^TBC-/i.test(d.no) && anyIssued && !/^to do$/i.test(d.status || '');   /* a row an email, the scope or a chat asked for is work to do, numbered or not */ return { ...d, ...k, group: reserved ? 'reserved' : (k.kind === 'earthing' || k.agent !== 'Wren' ? (d.group || groupOf(d)) : groupOf(d)), num: realNo(d) || d.no, ctitle: desk.titleFor(d.no, cleanTitle(d) || d.title, src.dxf || src.dwg || src.pdf || src.docx || src.xlsx || ''), work: settled(gone(dl[d.no]), crsNow) || null, src, canRev: !reserved && !!(k.agent === 'Dex' || src.dxf || src.docx || src.xlsx) }; });   // reserved: a number in the register never issued and with no file: listed, not counted
     const DR = require('./docreq'), ng = DR.ngJob(rows), needNg = ng ? DR.needsRequest(rows).map(r => r.no) : [];
-    return { job: { id: job.id, number: job.number, name: job.name, client: job.client, folder: job.folder, status: job.status }, desk: V, rows, needsMaster: rows.some(r => r.kind === 'bcd' || r.kind === 'schedule'), ngJob: ng, needNg, dex: dexSays(rows, V) };
+    return { job: { id: job.id, number: job.number, name: job.name, client: job.client, folder: job.folder, folderMissing: !!(job.folder && !fs.existsSync(job.folder)), status: job.status }, desk: V, rows, needsMaster: rows.some(r => r.kind === 'bcd' || r.kind === 'schedule'), ngJob: ng, needNg, dex: dexSays(rows, V) };
   }
   // Dex speaks up on the job: for every drawing with changes logged against it, what he can do about them and what he needs. Plain and
   // deterministic (what is on file decides), so it is there the moment the comments are filed, before anything is pressed.
@@ -375,7 +375,7 @@ Your FINAL reply is the same JSON as always: {"reply":"...","actions":[...]}. Yo
         try {
           const S = await AR.sdk(), AT = require('./agenttools'), workDir = AR.workDir('eli');
           const tools = AT.toolsFor({ jobDir: job.folder, workDir }, S).filter(x => ['render_drawing', 'zoom', 'find_entities'].includes(x.name));
-          const a = await AR.run({ who: 'email', name: 'Eli', system: E.SYSTEM + ELI_LOOP, prompt: userContent, jobDir: job.folder, workDir, tools, skills, run: R.id, maxTurns: 25 });
+          const a = await AR.run({ who: 'email', name: 'Eli', system: E.SYSTEM + require('./library').promptBlock('email') + ELI_LOOP, prompt: userContent, jobDir: job.folder, workDir, tools, skills, run: R.id, maxTurns: 25 });
           r = { text: a.text };
         } catch (e) { if (runs.aborted(R.id) || !AR.cannotStart(e)) throw e; r = null; }
       }

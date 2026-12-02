@@ -346,7 +346,11 @@ dead is true only if the sheet itself carries a cancelled / superseded / void / 
   ipcMain.handle('proj:sync', wrap(() => ({ root: roots().join('; '), jobIds: [], added: 0 })));
   ipcMain.handle('proj:tree', wrap(({ jobId, rel = '' }) => { const j = jobOf(jobId); if (!j.folder) throw new Error('No project folder for this job'); return { folder: j.folder, entries: projects.listDir(j.folder, rel) }; }));
   ipcMain.handle('proj:openFile', wrap(({ jobId, rel = '', show = false }) => { const j = jobOf(jobId); if (!j.folder) throw new Error('No project folder'); const base = path.resolve(j.folder), p = path.resolve(base, rel); if (p !== base && !p.startsWith(base + path.sep)) throw new Error('Outside the job folder'); if (show) shell.showItemInFolder(p); else shell.openPath(p); return true; }));
-  const outputDirFor = (jobId, kind) => { try { const j = data().jobs.find(x => x.id === jobId); return j && j.folder ? projects.outputDir(j.folder, kind) : null; } catch { return null; } };
+  // where a job's output of a kind goes. A job whose folder has moved or gone stops here with a plain message, instead of the output
+  // quietly landing in the app's own folder where Tom would never find it
+  const outputDirFor = (jobId, kind) => { const j = data().jobs.find(x => x.id === jobId); if (!j || !j.folder) return null;
+    if (!fs.existsSync(j.folder)) throw new Error(`The job folder is not where it was (${j.folder}). It may have been moved or renamed: link the job to its folder again on the job page, then try again.`);
+    try { return projects.outputDir(j.folder, kind); } catch { return null; } };
   return { adoptFolder, log, store, data, view, contextFor, outputDirFor, projects, folderOf: (id) => { const j = data().jobs.find(x => x.id === id); return j ? j.folder || '' : ''; } };
 }
 
