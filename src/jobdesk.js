@@ -185,7 +185,7 @@ function tidyRows(id) {
   // repeating an earlier one word for word against the same drawing
   let dups = 0;
   const words = (t) => String(t || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).sort().join(' ');   // the sheet number counts: sheet 1 and sheet 2 of a set are two drawings
-  for (const r of [...rows]) { if (!/^TBC-/i.test(r.no) || hasWork(r)) continue; const first = rows.find(x => x !== r && rows.indexOf(x) < rows.indexOf(r) && words(x.title) === words(r.title)); if (!first) continue;
+  for (const r of [...rows]) { if (!/^TBC-/i.test(r.no) || hasWork(r)) continue; const first = rows.find(x => x !== r && rows.indexOf(x) < rows.indexOf(r) && !/cancel|superseded/i.test(x.status || '') && (words(x.title) === words(r.title) || sameDeliverable(x.title, r.title))); if (!first) continue;   // word for word, or the same deliverable in other words (an email's 'Block cable diagram - Hartley Moor' and a scope's 'Block cable diagram: every cable on the schedule, both ends')
     for (const c of d.crs || []) if (String(c.doc).toUpperCase() === r.no.toUpperCase()) c.doc = first.no; rows.splice(rows.indexOf(r), 1); moves.push({ from: r.no, to: first.no }); dups++; }
   const seenC = new Set(); d.crs = (d.crs || []).filter(c => { const k = `${String(c.doc || '').toUpperCase()}|${String(c.comment || '').trim().toLowerCase()}|${String(c.by || '').trim().toLowerCase()}`; if (seenC.has(k) && !c.response) { dups++; return false; } seenC.add(k); return true; });
   for (const kind of ['sld', 'bcd', 'earthing']) {
