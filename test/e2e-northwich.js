@@ -28,9 +28,11 @@ const projects = require(path.join(ROOT, 'projects.js')); projects.init(USER, lo
 const dexSld = fs.readFileSync(path.join(FX, 'northwich-dex-sld.json'), 'utf8'), dexBcd = fs.readFileSync(path.join(FX, 'northwich-dex-bcd.json'), 'utf8');
 let claudeCalls = [];
 async function claudeFull(a) {
+  if (global.__keyExpired) { global.__keyExpiredHits = (global.__keyExpiredHits || 0) + 1; throw new Error('401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}'); }   // Tom's key ran out
   claudeCalls.push({ who: a.who, system: String(a.system || '').slice(0, 60) });
   const sys = String(a.system || ''), user = JSON.stringify(a.messages || []);
   if (/DELIVERABLES REGISTER/.test(sys) && global.__scopeBad) return { text: '{"summary":"x","facts":[],"deliverables":[{"type":"SLD","title":"LV single line diagram - new PDB","qty":1},{"type":"other","title":"Pipework isometric - 8" gas main","qty":1},{"type":"cable schedule","title":"Cable schedule (power, control, instrument)","qty":1}],"byOthers":[],"conflicts":[],"inputs":[],"missingInputs":[]}', stop: 'end_turn' };
+  if (/DELIVERABLES REGISTER/.test(sys) && global.__scopeReply) return { text: JSON.stringify(global.__scopeReply), stop: 'end_turn' };
   if (/DELIVERABLES REGISTER/.test(sys)) return { text: JSON.stringify({ summary: 'Gas mixing pipework design for UU via EMFS', facts: [{ name: 'Enquiry', value: 'ENQ10560' }], deliverables: [{ type: 'loop', title: 'IS loop drawings (16 off)', qty: 1, discipline: 'E&I', source: 'scope' }, { type: 'SLD', title: 'LV single line diagram - new PDB', qty: 1, discipline: 'E&I' }, { type: 'BCD', title: 'Block cable diagram', qty: 1, discipline: 'E&I' }, { type: 'document', title: 'Rotork actuator schematic', qty: 8, discipline: 'E&I' }, { type: 'cable schedule', title: 'Cable schedule (power, control, instrument)', qty: 1, discipline: 'E&I' }], byOthers: [{ title: 'P&IDs', who: 'Insight Technical' }], conflicts: ['Draft A scope lists protection studies; the P05 fee proposal excludes them'], inputs: [{ name: 'Requirements Statement', rev: 'Rev 2', what: 'UU/Costain order requirements' }], missingInputs: ['existing P&IDs'] }), stop: 'end_turn' };
   if (/revising one of our Word documents to the client's comments/.test(sys)) { global.__docEditAsked = user; return { text: JSON.stringify(global.__docEdit || { edits: [], cannot: [] }), stop: 'end_turn' }; }
   if (/working as an AI agent in the office app/.test(sys)) { global.__leadSys = sys; global.__leadAsked = user; return { text: JSON.stringify(global.__lead || { reply: 'Right.', actions: [] }), stop: 'end_turn' }; }
@@ -615,6 +617,31 @@ const step = (name, fn) => { try { const r = fn(); if (r && r.then) return r.the
     assert.ok(/Screenshot in the email: image013\.png/.test(seen), 'the big screenshot was read'); assert.ok(!/Screenshot in the email: image00[123]\.png/.test(seen), 'signature logos were not');
     const order = ['X130726-0000-06-72-0008 P02.pdf', 'X130726-0000-06-72-0009 P02.pdf', 'Q24026-EL-02_Multicore_Block_Diagram_V3.0.pdf'].map(n => seen.indexOf('Attached PDF: ' + n)); assert.ok(order[0] > 0 && order[0] < order[2] && order[1] < order[2], 'our drawings read before the client ones: ' + order.join(','));
     assert.ok(/\[document:application\/pdf\]/.test(seen) && /\[image:image\/png\]/.test(seen), 'PDF and image blocks went to Claude');
+  });
+  await step('National Grid test job (X021226): the key runs out on the first run, Tom runs it again: the email is read the second time, 8 deliverables, nothing twice; a third run adds nothing', async () => {
+    const fol = path.join(PROJECTS, 'BGEN', 'National Grid', 'X021226 Test Project'); fs.mkdirSync(fol, { recursive: true });
+    const J = BIZ.saveJob ? null : null; const d = BIZ.data(); const jb = require(path.join(ROOT, 'business.js')).saveJob(d, { number: 'X021226', name: 'Test Project', client: 'National Grid', folder: fol }); BIZ.save ? BIZ.save() : null;
+    const job = BIZ.data().jobs.find(j => j.number === 'X021226') || jb;
+    const drop = path.join(TMP, 'hartley-drop'); fs.mkdirSync(drop, { recursive: true }); const FX = path.join(__dirname, 'fixtures', 'hartley-moor');
+    for (const f of fs.readdirSync(FX)) if (/\.(eml|pdf)$/i.test(f)) fs.copyFileSync(path.join(FX, f), path.join(drop, f));
+    const rows = () => (BIZ.data().jobs.find(j => j.id === job.id).drawings || []);
+    global.__match = null; global.__eliEmail = null;   // nothing left over from the other jobs' steps
+    global.__keyExpired = true;
+    const A = await call('jobs:fileIn', { jobId: job.id, paths: [drop] }).catch(e => ({ thrown: e.message }));
+    global.__keyExpired = false;
+    assert.ok(global.__keyExpiredHits > 0, 'the run did try the model');
+    assert.strictEqual(rows().length, 0, 'nothing half-added by the failed run: ' + JSON.stringify(rows().map(r => r.title)));
+    const errs = JSON.stringify(A); assert.ok(/key|401|authentication/i.test(errs), 'the failure is reported: ' + errs.slice(0, 300));
+    global.__eliEmail = { summary: 'LVAC replacement design request', subject: 'Hartley Moor 132kV - LVAC replacement', deliverables: [{ type: 'SLD', title: 'LVAC single line diagram (new board) - Hartley Moor', qty: 1 }, { type: 'BCD', title: 'Block cable diagram - Hartley Moor LVAC', qty: 1 }, { type: 'cable schedule', title: 'Cable schedule (Atomax format)', qty: 1 }, { type: 'calculation', title: 'Cable sizing calculations', qty: 1 }, { type: 'schedule', title: 'Protection settings schedule', qty: 1 }, { type: 'register', title: 'RFI register', qty: 1 }, { type: 'report', title: 'Design report', qty: 1 }, { type: 'document', title: 'Document request for NG numbers', qty: 1 }], missingInputs: ['Fault level at the new LVAC board', 'Generator size'], inputs: [], asks: [] };
+    global.__scopeReply = { summary: 'LVAC replacement', facts: [], deliverables: [{ type: 'SLD', title: 'LVAC single line diagram (new board): all incomers, the bus section, all 16 ways including spares, protection devices and ratings', qty: 1 }, { type: 'BCD', title: 'Block cable diagram: every cable on the schedule, both ends', qty: 1 }, { type: 'cable schedule', title: 'Cable schedule (Atomax format): from the client schedule C02, with errors found corrected and listed', qty: 1 }, { type: 'calculation', title: 'Cable sizing calculations: every power cable, covering current rating, volt drop and disconnection time', qty: 1 }, { type: 'schedule', title: 'Protection settings schedule: incomers, generator and outgoing ways (advice only, settings to be approved by NG)', qty: 1 }, { type: 'register', title: 'RFI register: all information still required', qty: 1 }, { type: 'report', title: 'Design report: design basis, assumptions, limitations', qty: 1 }], byOthers: [], conflicts: [], inputs: [], missingInputs: [] };
+    const B = await call('jobs:fileIn', { jobId: job.id, paths: [drop] });
+    assert.ok(!B.skipped.some(x => /email already read/.test(x)), 'the email is read again, not skipped as read: ' + JSON.stringify(B.skipped));
+    assert.strictEqual(rows().length, 8, '8 deliverables: ' + JSON.stringify(rows().map(r => r.title)));
+    const C = await call('jobs:fileIn', { jobId: job.id, paths: [drop] });
+    assert.strictEqual(rows().length, 8, 'a third run adds nothing: ' + JSON.stringify(rows().map(r => r.title)));
+    assert.ok(C.skipped.some(x => /email already read/.test(x)), 'the email is not read a third time');
+    global.__eliEmail = null; global.__scopeReply = null;
+    return rows().map(r => r.no).join(', ');
   });
   if (global.__mock) { global.__mock.srv.close(); console.log('agent turns served:', global.__agentTurns.length, '| Wren/Lex agent runs:', global.__officeSeen || 0, '| Eli agent chats:', global.__eliLooked || 0, '| checks seen by the agent:', String(global.__lastChecks || '').slice(0, 300)); }
   console.log(process.exitCode ? 'E2E FAILED' : 'e2e northwich ok'); fs.rmSync(TMP, { recursive: true, force: true }); process.exit(process.exitCode || 0);
