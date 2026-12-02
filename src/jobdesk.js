@@ -241,13 +241,18 @@ function titleFor(no, title, file) {
 // two titles for one deliverable: their key words (standards like G5/5, P28, G99 kept whole) mostly the same and nothing that tells them apart
 const DSTOP = new Set(['the', 'and', 'of', 'for', 'to', 'a', 'an', 'in', 'on', 'at', 'new', 'study', 'studies', 'assessment', 'report', 'document', 'review', 'design', 'drawing', 'diagram', 'final', 'updated', 'revised', 'draft', 'issue', 'erec', 'ena', 'including', 'with']);
 const dwords = (t) => new Set(String(t || '').toLowerCase().replace(/\b([gp]\d{2,3})\s*[\/-]\s*(\d)\b/g, '$1_$2').replace(/&/g, ' and ').replace(/\([^)]*\)/g, (m) => ' ' + m.slice(1, -1) + ' ').split(/[^a-z0-9_]+/).filter(w => (w.length > 1 || /^\d$/.test(w)) && !DSTOP.has(w) && !/^x\d{5,6}$|^\d{4}$/.test(w)));
+// a title's headline: the part before "title: notes" or "title - site" (a scope's table gives "Block cable diagram: every cable on the schedule, both ends")
+const headOf = (t) => String(t || '').split(/\s*:\s+|\s+[-–—]\s+/)[0];
 function sameDeliverable(a, b) {
-  const A = dwords(a), B = dwords(b); if (A.size < 2 || B.size < 2) return false;
+  const A0 = dwords(a), B0 = dwords(b);
   const tell = /^(sheet|phase|stage|area|zone|rio\d*|mcc\d*|jb\d*|\d)$/;   /* a lone digit (sheet 2, phase 1) tells them apart; 33 kV does not */   // a set's sheets and a job's phases are different drawings
-  if ([...A, ...B].some(w => tell.test(w) && !(A.has(w) && B.has(w)))) return false;
-  let both = 0; for (const w of A) if (B.has(w)) both++;
-  const small = Math.min(A.size, B.size), big = Math.max(A.size, B.size);
-  return both >= 2 && both === small && small / big >= 0.5;
+  if ([...A0, ...B0].some(w => tell.test(w) && !(A0.has(w) && B0.has(w)))) return false;
+  const close = (A, B) => { if (A.size < 2 || B.size < 2) return false; let both = 0; for (const w of A) if (B.has(w)) both++; const small = Math.min(A.size, B.size), big = Math.max(A.size, B.size); return both >= 2 && both === small && small / big >= 0.5; };
+  // the whole titles, or their headlines (the notes after a colon or the site after a dash are not a different deliverable)
+  // the same headline word for word, one of them with notes after a colon ("Design report" / "Design report: design basis, assumptions")
+  const plain = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(), colon = (t) => String(t || '').split(/\s*:\s+/)[0];
+  if ((/:\s/.test(a) || /:\s/.test(b)) && plain(colon(a)).length >= 5 && plain(colon(a)) === plain(colon(b))) return true;
+  return close(A0, B0) || close(dwords(headOf(a)), dwords(headOf(b))) || close(dwords(headOf(a)), B0) || close(A0, dwords(headOf(b)));
 }
 function addDeliverables(id, list, opts = {}) {
   const job = jobOf(id); if (!job || !Array.isArray(list) || !list.length) return [];

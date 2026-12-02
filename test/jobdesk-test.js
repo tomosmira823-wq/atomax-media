@@ -122,4 +122,12 @@ t('comments against a vanished TBC number land on the drawing of that kind', () 
   desk.tidyRows(j2.id);
   const d2 = desk.load(j2.id); assert.ok(d2.crs.find(c => c.comment === 'add M-207').doc === 'X051126-01-71-0001' && d2.crs.find(c => c.comment === 'TX-01 1250A ACB').doc === 'X051126-01-70-0001', JSON.stringify(d2.crs));
 });
+// Hartley Moor (X021226): the email lists the deliverables, then the scope's table lists the same ones with notes after a colon: no second rows
+t('the scope\'s "title: notes" rows are the email\'s deliverables, not new ones', () => {
+  const j3 = biz.saveJob(data(), { number: 'X021226', name: 'Test Project', client: 'National Grid', folder: tmp }); store.save();
+  desk.addDeliverables(j3.id, [{ type: 'SLD', title: 'LVAC single line diagram (new board) - Hartley Moor' }, { type: 'BCD', title: 'Block cable diagram - Hartley Moor LVAC' }, { type: 'cable schedule', title: 'Cable schedule (Atomax format)' }, { type: 'calculation', title: 'Cable sizing calculations' }, { type: 'schedule', title: 'Protection settings schedule' }, { type: 'register', title: 'RFI register' }, { type: 'report', title: 'Design report' }, { type: 'document', title: 'Document request for NG numbers' }]);
+  const more = desk.addDeliverables(j3.id, [{ type: 'SLD', title: 'LVAC single line diagram (new board): all incomers, the bus section, all 16 ways including spares, protection devices and ratings' }, { type: 'BCD', title: 'Block cable diagram: every cable on the schedule, both ends' }, { type: 'cable schedule', title: 'Cable schedule (Atomax format): from the client schedule C02, with errors found corrected and listed' }, { type: 'calculation', title: 'Cable sizing calculations: every power cable, covering current rating, volt drop and disconnection time' }, { type: 'schedule', title: 'Protection settings schedule: incomers, generator and outgoing ways (advice only, settings to be approved by NG)' }, { type: 'register', title: 'RFI register: all information still required' }, { type: 'report', title: 'Design report: design basis, assumptions, limitations' }]);
+  assert.strictEqual(more.length, 0, 'added again: ' + JSON.stringify(more.map(x => x.title)));
+  assert.strictEqual(data().jobs.find(x => x.id === j3.id).drawings.length, 8);
+});
 console.log('jobdesk ok', ok);
