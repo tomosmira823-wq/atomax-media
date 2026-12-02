@@ -67,6 +67,19 @@ const describe = (name, input = {}) => {
   return ({ render_drawing: `looking at ${f(input.file)}`, zoom: `zooming into ${input.region} of ${f(input.file)}`, run_checks: `checking ${f(input.file)}`, compare: `comparing ${f(input.file)} with ${f(input.reference)}`, find_entities: `finding items in ${f(input.file)}`, edit_dxf: `editing ${f(input.file)}`, make_drawing: 'laying out the drawing', ask_tom: 'asking Tom a question', Read: `reading ${f(input.file_path)}`, Glob: `looking for ${input.pattern || 'files'}`, Grep: `searching for "${String(input.pattern || '').slice(0, 30)}"`, Write: `writing ${f(input.file_path)}`, Edit: `editing ${f(input.file_path)}`, Skill: `opening skill ${input.skill || input.name || ''}` })[n] || n;
 };
 
+// how many agents may work at once (Settings agentsAtOnce, default 2); the others wait their turn
+let busy = 0; const queue = [];
+function takeSlot(onWait, signal) {
+  const max = Math.max(1, +((DEPS && DEPS.loadSettings() || {}).agentsAtOnce) || 2);
+  const release = () => { busy--; const next = queue.shift(); if (next) next(); queue.forEach((q, i) => q.tell && q.tell(i + 1)); };
+  if (busy < max) { busy++; return Promise.resolve(release); }
+  return new Promise((resolve, reject) => {
+    const go = () => { busy++; resolve(release); }; go.tell = (n) => { try { onWait(n); } catch {} };
+    queue.push(go); go.tell(queue.length);
+    if (signal) signal.addEventListener('abort', () => { const i = queue.indexOf(go); if (i >= 0) { queue.splice(i, 1); reject(new Error('Stopped by Tom (aborted)')); } }, { once: true });
+  });
+}
+
 // runs an agent. Returns { text, steps, tokensIn, tokensOut, costUsd, turns, ctx }
 async function run({ who, name = who, system, prompt, jobDir, workDir, readDirs = [], tools = [], skills, maxTurns = 80, run: runId = '', model, allowBash = false, budgetUsd, pctFrom = 15, pctTo = 90, test = false }) {
   if (!DEPS) throw new Error('agent runner not set up');
@@ -101,11 +114,32 @@ async function run({ who, name = who, system, prompt, jobDir, workDir, readDirs 
     pathToClaudeCodeExecutable: binaryPath(),
     stderr: (d) => { if (process.env.AMO_AGENT_DEBUG) process.stderr.write(d); },
   };
+  // only a few agents at once: "Make everything" would otherwise start every agent together, and the API key's rate limit makes
+  // them all wait in silence. The rest queue, and the row says so
+  const slot = await takeSlot((n) => stage(`waiting for ${n} other agent${n === 1 ? '' : 's'} to finish first`), ac.signal);
+  // a watchdog: no word from the agent for WATCH_MS (stuck, or the API not answering) stops the run with a plain reason; so does the total time cap
+  let lastSeen = Date.now(), why = '';
+  const MAXMS = (s.agentMaxMinutes || 30) * 60000, WATCH_MS = (s.agentSilentMinutes || 6) * 60000;
+  const dog = setInterval(() => {
+    const now = Date.now();
+    if (now - lastSeen > WATCH_MS) { why = `${name} had no answer from Claude for ${Math.round(WATCH_MS / 60000)} minutes${lastRetry ? ' (' + lastRetry + ')' : ''}, so the run was stopped. Try again; if it keeps happening, check the API key and its usage limits in Settings.`; ac.abort(); }
+    else if (now - t0 > MAXMS) { why = `${name} was still working after ${Math.round(MAXMS / 60000)} minutes, so the run was stopped (the limit is in Settings: agentMaxMinutes).`; ac.abort(); }
+  }, 15000);
+  let lastRetry = '';
   stage('starting');
   try {
     // a prompt with files in it (PDF pages, pictures) goes in as one user message of content blocks
     const input = Array.isArray(prompt) ? (async function* () { yield { type: 'user', message: { role: 'user', content: prompt }, parent_tool_use_id: null, session_id: '' }; })() : prompt;
     for await (const m of S.query({ prompt: input, options })) {
+      lastSeen = Date.now();
+      if (m.type === 'system' && m.subtype === 'api_retry') {   // the API said no for now: say why on the row instead of sitting silent
+        const st = m.error_status, wait = Math.round((m.retry_delay_ms || 0) / 1000);
+        lastRetry = st === 429 ? 'your API key hit its rate limit' : st === 529 || st === 503 ? "Claude's servers are busy" : st === 401 || st === 403 ? 'the API key was refused' : st ? 'the API returned an error ' + st : 'no connection to the API';
+        if (st === 401 || st === 403) { why = `The Claude API key was refused (${st}). Put a working key in Settings, then try again.`; ac.abort(); break; }
+        stage(`waiting: ${lastRetry}, trying again in ${wait}s (attempt ${m.attempt} of ${m.max_retries})`);
+        continue;
+      }
+      if (m.type === 'user') { stage((steps.length ? steps[steps.length - 1].line : 'working') + ' (done, thinking)'); continue; }
       if (m.type === 'assistant') {
         turn++;
         for (const c of (m.message && m.message.content) || []) {
@@ -115,9 +149,11 @@ async function run({ who, name = who, system, prompt, jobDir, workDir, readDirs 
       } else if (m.type === 'result') result = m;
     }
   } catch (e) {
+    if (why) { usage.record({ provider: 'claude', who, model: useModel || '', error: why }); throw new Error(why); }
     if (ac.signal.aborted) throw new Error('Stopped by Tom (aborted)');
     usage.record({ provider: 'claude', who, model: useModel || '', error: e.message || String(e) }); throw e;
-  }
+  } finally { clearInterval(dog); slot(); }
+  if (why) { usage.record({ provider: 'claude', who, model: useModel || '', error: why }); throw new Error(why); }
   const u = (result && result.usage) || {}, tIn = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0), tOut = u.output_tokens || 0, usd = (result && result.total_cost_usd) || 0;
   usage.record({ provider: 'claude', who, model: useModel || '', tokensIn: tIn, tokensOut: tOut, ...(usd ? { gbp: usd * 0.79 } : {}), error: result && result.is_error ? String(result.subtype || 'error') + (result.errors ? ': ' + result.errors.join('; ') : '') : '' });
   if (who && !test && DEPS.agentMs) DEPS.agentMs[who] = (DEPS.agentMs[who] || 0) + (Date.now() - t0);

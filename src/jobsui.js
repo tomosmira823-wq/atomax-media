@@ -22,7 +22,8 @@ export function initJobsUI({ api, getAgents, openIssue, onWorkOn }) {
   const RUNS = new Map(); const runKey = (jobId, no) => `${jobId}|${no}`;
   const fmtT = (ms) => { const sec = Math.round(ms / 1000); return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`; };
   const runText = (r) => { if (!r) return ''; const est = r.estimate ? ` · usually about ${fmtT(r.estimate)}` : ''; return `${r.stage} · ${fmtT(r.elapsed)}${est}`; };
-  if (api.runs && api.runs.onProgress) api.runs.onProgress((p) => { const k = runKey(p.jobId, p.no); if (p.done) RUNS.delete(k); else RUNS.set(k, p); const el = document.querySelector(`[data-runrow="${CSS.escape(k)}"]`); if (el) el.innerHTML = runCell(p.jobId, p.no); if (p.done && panel.classList.contains('open') && !busyPanel()) setTimeout(refresh, 400); });
+  if (api.runs && api.runs.onProgress) api.runs.onProgress((p) => { const k = runKey(p.jobId, p.no); if (p.done) RUNS.delete(k); else RUNS.set(k, p); const el = document.querySelector(`[data-runrow="${CSS.escape(k)}"]`); if (el) el.innerHTML = runCell(p.jobId, p.no); if (p.done && panel.classList.contains('open')) { if (!busyPanel()) setTimeout(refresh, 400); else { if (el) el.innerHTML = '<span class="bsub">Finished: the list updates as soon as the open panel is closed</span>'; if (!waitingRefresh) { waitingRefresh = true; refreshWhenFree().finally(() => { waitingRefresh = false; }); } } } });   // a finished run is shown even while a Make panel is open, and the list catches up the moment it closes
+  let waitingRefresh = false;
   setInterval(() => { for (const [k, r] of RUNS) { r.elapsed += 1000; const el = document.querySelector(`[data-runrow="${CSS.escape(k)}"]`); if (el) el.innerHTML = runCell(r.jobId, r.no); } }, 1000);
   const runCell = (jobId, no) => { const r = RUNS.get(runKey(jobId, no)); if (!r) return ''; return `<span class="jbrun"><i class="jbspin"></i>${esc(runText(r))}</span><button class="jbbtn jbstop" data-stop="${esc(no)}" title="Stop this run (nothing is saved)">Stop</button>`; };
   // the in-app PDF viewer: a drawing or a markup opens over the job, with Cal's items for that drawing beside it (click one: that page)
@@ -348,7 +349,11 @@ export function initJobsUI({ api, getAgents, openIssue, onWorkOn }) {
       <div id="jpSkills"></div></div>
       <div class="jbbar"><button class="jbbtn primary" id="jpGo">Start ${esc(P.agent)}</button><button class="jbbtn" id="jpCancel">Cancel</button></div>`;
     let picker = null;   // until the skills have loaded, Start uses the agent's usual skills for this kind of drawing
-    box.querySelector('#jpCancel').onclick = () => { box.remove(); refresh(); };
+    const shut = () => { box.remove(); document.removeEventListener('mousedown', outside, true); document.removeEventListener('keydown', esc1, true); refresh(); };
+    const outside = (e) => { if (!box.isConnected) { document.removeEventListener('mousedown', outside, true); return; } if (!rowEl.contains(e.target)) shut(); };   // clicking anywhere else closes it, as does Esc
+    const esc1 = (e) => { if (e.key === 'Escape' && box.isConnected) shut(); };
+    setTimeout(() => { document.addEventListener('mousedown', outside, true); document.addEventListener('keydown', esc1, true); }, 0);
+    box.querySelector('#jpCancel').onclick = shut;
     box.querySelector('#jpGo').onclick = () => {
       const request = box.querySelector('#jpReq').value.trim(), skills = picker ? picker.selected() : undefined;
       let people;

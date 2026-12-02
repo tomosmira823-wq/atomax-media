@@ -295,6 +295,12 @@ function drawBoard(b, x0, y, prims, top, over = null) {
     else prims.push({ t: 'mtext', x: busR + 3, y: y + h / 2, w: 44, h: TH, text: bl.join('\n'), attach: 4, layer: 'SLD-TEXT' });   // no room above: past the right end
     maxY = Math.max(maxY, y + 2 + h);
   }
+  // a bus carried on to the next sheet: an arrow off its right-hand end and where it goes
+  if (top && b.contTo) {
+    prims.push(L(busR, y, busR + 10, y, 'SLD-BUSBAR')); prims.push(P([[busR + 7, y + 1.5], [busR + 10, y], [busR + 7, y - 1.5]], false, 'SLD-BUSBAR'));
+    prims.push({ t: 'mtext', x: busR + 12, y: y + 1.2, w: 40, h: TH, text: String(b.contTo).toUpperCase(), attach: 4, layer: 'SLD-TEXT' });
+    maxX = Math.max(maxX, busR + 55);
+  }
   // a top-level board's name: above the bus at the left when there is room, otherwise past its right end
   if (top && b.label) {
     const room = (busR - busL) / 2 - 14, bl = wrap(b.label, room >= 30 ? Math.min(44, room) : 44);
@@ -838,7 +844,7 @@ function borderFrame(prims, spec, sheetLabel, opts) {
     for (let i = 0; i < entries.length; i += 2) {
       const row = entries.slice(i, i + 2).map(e => ({ ...e, ls: wrap(e.text, textW) }));
       const rh = Math.max(...row.map(e => Math.max(e.h, e.ls.length * 3.4))) + 4;
-      if (ly - rh < Lg.bottom) break;
+      if (ly - rh < Lg.bottom) { spec._legendCut = (spec._legendCut || 0) + entries.length - i; break; }   // no room left: counted, so a smaller sheet is not chosen and the warning says so
       row.forEach((e, j) => { const sx = N.x + 5 + j * colW, tx = sx + 9; out.push(...e.draw(sx, ly)); const mid = ly - Math.max(e.h, e.ls.length * 3.4) / 2; e.ls.forEach((l, q) => out.push({ t: 'text', x: tx, y: mid + (e.ls.length / 2 - q - 1) * 3.4 + 0.7, h: 2, text: l, layer: B.notesLayer })); });
       ly -= rh;
     }
@@ -1643,6 +1649,38 @@ function stageWords(rev, later = false) {
   const L = String(rev || 'P').toUpperCase()[0];
   return L === 'A' ? 'ISSUED FOR COMMENT' : L === 'C' ? 'ISSUED FOR\nCONSTRUCTION' : L === 'X' ? 'AS BUILT' : later ? 'PRELIMINARY\nREVISED' : 'PRELIMINARY\nFOR CHECKING';
 }
+// an SLD on as many sheets as it needs to stay off A0: a board too wide for an A1 sheet (one long row of ways) is split, its ways shared
+// over sheets 1..n in order, the incomers on sheet 1, the bus carried on with an arrow ("CONTINUED ON SHEET 2") and picked up again on
+// the next sheet. Smaller sheets read better than one A0 with the drawing in a strip across the middle. spec.oneSheet keeps it on one.
+const PAGE_RANK = { A3: 0, A2: 1, A1: 2, A0: 3 };
+function sldSheets(spec, opts = {}) {
+  const one = layoutSld(spec, opts);   // the drawing as one sheet (this also settles the spec's notes and kinds)
+  if (spec._legendCut) { (spec._warnings = spec._warnings || []).push(`${spec._legendCut} legend symbol(s) did not fit the notes column`); delete spec._legendCut; }
+  const key = spec.boards ? 'boards' : 'busbars', top = spec[key] || [];
+  if (opts.template || spec.oneSheet || (PAGE_RANK[one.page] || 0) < 3 || top.length !== 1 || ((top[0].feeders || []).length < 6)) return [{ ...one, label: '' }];
+  const feeders = top[0].feeders, title = String(spec.title || 'SINGLE LINE DIAGRAM'); let best = null;
+  for (let n = 2; n <= 4; n++) {
+    const per = Math.ceil(feeders.length / n); if ((n - 1) * per >= feeders.length) continue;
+    const outs = [];
+    for (let i = 0; i < n; i++) {
+      const s = JSON.parse(JSON.stringify(spec)), b = s[key][0];
+      b.feeders = feeders.slice(i * per, (i + 1) * per).map(f => JSON.parse(JSON.stringify(f)));
+      if (i > 0) { b.incomers = []; b.label = `${String(b.label || 'BOARD').split(/\\n|\n/)[0]}
+(CONTINUED FROM SHEET ${i})`; }
+      if (i < n - 1) b.contTo = `CONTINUED ON SHEET ${i + 2}`;
+      s.title = `${title}
+SHEET ${i + 1} OF ${n}`;
+      if (i > 0) s.notes = [];   // the notes once, on sheet 1
+      const o = layoutSld(s, { ...opts, fill: { ...(opts.fill || {}), sht: String(i + 1), shtx: String(n) } }); o.cut = !!s._legendCut || (s._warnings || []).some(w => /does not fit/.test(w)); outs.push(o);
+    }
+    if (outs.some(o => o.cut)) continue;   // the notes or the legend would not fit that sheet: not this size
+    const rank = Math.max(...outs.map(o => PAGE_RANK[o.page] || 0));
+    if (rank <= 2 && (!best || rank < best.rank)) best = { rank, outs };   // the smallest sheet it reaches; fewer sheets when two splits give the same size
+  }
+  if (best) return best.outs.map((o, i) => ({ ...o, label: `SHEET ${i + 1} OF ${best.outs.length}` }));
+  return [{ ...one, label: '' }];
+}
+
 function make(spec, outDir, baseName, opts = {}) {
   delete spec._used; delete spec._warnings;   // worked out fresh each time
   if (spec.revision) spec.revision = String(spec.revision).toUpperCase().replace(/^([A-Z])(\d)$/, '$10$2');   // Atomax revisions are two digits: P01
@@ -1666,7 +1704,7 @@ function make(spec, outDir, baseName, opts = {}) {
     spec.notes = (spec.notes || []).filter(nt => !/^\s*[PCAX]\d\d\s*[:\-–]/i.test(String(nt)));
     if (diff && said) spec.notes = [...spec.notes, `${spec.revision}: ${said.toUpperCase()}`];
   }
-  const sheets = spec.kind === 'bcd' ? layoutBcd(spec, { noTitle: !!opts.template, diff, fill: opts.fill, border: opts.border }) : [(() => { const r = layoutSld(spec, { fill: opts.fill, border: opts.border }); return { ...r, label: '' }; })()];
+  const sheets = spec.kind === 'bcd' ? layoutBcd(spec, { noTitle: !!opts.template, diff, fill: opts.fill, border: opts.border }) : sldSheets(spec, { fill: opts.fill, border: opts.border, template: opts.template });
   // every sheet framed in its border; a drawing of several sheets is ONE DXF (the sheets side by side in model space, 50mm apart)
   // and ONE PDF (a page per sheet)
   const framed = sheets.map((sh) => {

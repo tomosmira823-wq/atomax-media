@@ -13,6 +13,8 @@ function start(script, { port = 0, log = [] } = {}) {
       if (/count_tokens/.test(req.url)) { res.writeHead(200, { 'content-type': 'application/json' }); return res.end('{"input_tokens":100}'); }
       const main = Array.isArray(j.tools) && j.tools.length > 0;
       const blocks = main ? ((typeof script === 'function' ? script(j, i++) : script[i++]) || [{ type: 'text', text: 'done' }]) : [{ type: 'text', text: 'ok' }];
+      if (blocks === 'HANG') return;   // never answers (the API stuck)
+      if (blocks && blocks.status) { res.writeHead(blocks.status, { 'content-type': 'application/json', 'retry-after': '1' }); return res.end(JSON.stringify({ type: 'error', error: { type: blocks.status === 429 ? 'rate_limit_error' : blocks.status === 401 ? 'authentication_error' : 'api_error', message: 'mock ' + blocks.status } })); }
       const sse = (ev, d) => res.write(`event: ${ev}\ndata: ${JSON.stringify(d)}\n\n`);
       if (!j.stream) {
         res.writeHead(200, { 'content-type': 'application/json' });
