@@ -23,7 +23,7 @@ Produces one DXF per drawing:
 
 ## Atomax house rules (every drawing – these override anything below that disagrees)
 
-- **Text height 2.0 minimum** for everything on the drawing: labels, cable text, circuit lists, notes, references, revision rows. Where a step below gives a smaller height, use 2.0 and make the box / pitch bigger to suit. Larger is fine for equipment names and headings.
+- **Text height 2.0 minimum** for everything on the drawing (labels, cable text, notes, holds), except where David has set a size for a fixed template cell: the revision-row description 1.7 and the REFERENCE DOCUMENTS list 1.75 (they fit their title-block cells), and on the National Grid BCD the circuit lists 1.5 (template size at 1:1 on A1). Anywhere else a step below gives a smaller height, use 2.0 and make the box / pitch bigger to suit. Larger is fine for equipment names and headings.
 - Multi-line text is MTEXT, never stacked single lines. Capitals, units written normally (mm², kW, kVA).
 - **Nothing overlaps**: no text touching or crossing linework, cell lines or other text. Cables never overlap or cross each other: re-order before accepting a crossing. Runs are straight; a dog-leg only where two items cannot both be level.
 - **Border by client**: Atomax jobs on the Atomax frame; BGEN jobs on the BGEN border; National Grid jobs on the National Grid sheet (from X11395-BGN-ZZ-XX-DR-E-7262: NG title box with NG and originator numbers, issue boxes along the bottom, no CDM box); other clients on their own title block when supplied. Use the **smallest sheet the drawing fits at 1:1** and **centre the drawing in the viewport**.
@@ -213,7 +213,7 @@ Cell lines in ATOMAX_A1_FRAME (verified): rev row y 131.2–139.2 with dividers 
 
 | Field | How |
 |---|---|
-| Rev row (bottom row, centre y 135.2) | `cell_text(REV, 736.3, 744.2, 135.2)`, `cell_text(DATE, 744.2, 756.2, 135.2)`, description 2 lines `cell_text(L1, 756.2, 796.2, 137.1, 2.0)` / `cell_text(L2, 756.2, 796.2, 133.3, 2.0)`; DRN / CHKD / APP: `cell_text(x, 796.2, 804.2, 135.2)`, `cell_text(x, 804.2, 812.2, 135.2)`, `cell_text(x, 812.2, 820.2, 135.2)` |
+| Rev row (bottom row, centre y 135.2) | `cell_text(REV, 736.3, 744.2, 135.2)`, `cell_text(DATE, 744.2, 756.2, 135.2)`, description 2 lines `cell_text(L1, 756.2, 796.2, 137.0, 1.7)` / `cell_text(L2, 756.2, 796.2, 133.4, 1.7)`; DRN / CHKD / APP: `cell_text(x, 796.2, 804.2, 135.2)`, `cell_text(x, 804.2, 812.2, 135.2)`, `cell_text(x, 812.2, 820.2, 135.2)` |
 | Further revisions | add rows ABOVE (each 8 mm: 139.2–147.2, 147.2–155.2 …) by drawing the row's top line + the cell dividers (x 744.2, 756.2, 796.2, 804.2, 812.2) on `E-020___E-E-Drawing Frame`. First issue sits in the bottom row, each later revision goes in the next row up |
 | CLIENT | `left_text(v, 741.4, 91.9, 2.0, 819)` |
 | PROJECT lines | `left_text(v1, 741.4, 76.9, 2.0, 819)`, `left_text(v2, 741.4, 71.9, 2.0, 819)` |
@@ -229,7 +229,8 @@ Cell lines in ATOMAX_A1_FRAME (verified): rev row y 131.2–139.2 with dividers 
 Right-hand panel (paper space, layer `Z-903___T-E-Notes Text`, style ATOMAX FRAME, h 2.0, explicit line breaks ≤ ~50 characters, 3.33 mm line pitch):
 - NOTES: heading is in the frame; numbers at x 738.4, text at x 744.3, first baseline 568.5, ≈1 line gap between notes; must finish above y 408.
 - LEGEND: heading is in the frame at y 404.3; sample lines x 738.2–751.0 at label y+1.0 on the layer they represent, labels at x 756.4, first label baseline 399.7, pitch ≈4.7.
-- REFERENCE DOCUMENTS: heading in the frame at 216.3; entries at x 738.3 from y 211.7 down, h 2.0, pitch ≈3.4; must stay above y 141.
+- HOLDS (David, Nov 2026): when the drawing carries holds, list them under their own `HOLDS` heading after the notes (heading h 2.2 at x 738.4) and number them from 1 (1, 2, 3 …). Never continue the count from the last note; reset the counter at every sub-heading in the panel. Do not prefix the text with `H1 -`; the list number is the hold number. Refer to holds on the drawing as H1, H2 … and write the heading as `HOLDS (H1 = HOLD 1, H2 = HOLD 2 ...)`.
+- REFERENCE DOCUMENTS: heading in the frame at 216.3; entries at x 738.3 from y 211.7 down, h 1.75, pitch ≈3.2; must stay above y 141.
 
 ### Diagram (model space)
 
