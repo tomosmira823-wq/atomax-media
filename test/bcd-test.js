@@ -109,7 +109,8 @@ console.log('bcd ok: no overlapping or crossing cables');
   assert.ok(count('PUMP HALL') <= 2, 'pump hall: the main box and at most the earth bar fed from the MET');
   assert.ok(texts.some(t => /TO TEL-01/.test(t) && /SHOWN UNDER UPS-01/.test(t)), 'TEL-01 hangs under its power supply, the MCC signal cable points to it');
   assert.ok(sheets[0].prims.some(p => p.layer === 'BCD-HOLD' && p.t === 'mtext' && p.text === 'HOLD'), 'the TBC cable is flagged HOLD');
-  assert.ok(/^ALL CABLES TO BE INSTALLED IN ACCORDANCE WITH BS 7671/.test(spec.notes[1]) && /GLANDED AND EARTHED/.test(spec.notes[9]), 'house notes 2-10 in order');
+  assert.ok(/^ALL CABLES TO BE INSTALLED IN ACCORDANCE WITH BS 7671/.test(spec.notes[1]) && /GLANDED AND EARTHED/.test(spec.notes[7]), 'house notes in order'); assert.ok(!spec.notes.some(n => /60079|ATEX/.test(n)), 'no hazardous-area notes on a site without hazardous areas');
+  { const hz = JSON.parse(JSON.stringify(spec)); hz.notes = []; hz.nodes = [...hz.nodes, { tag: 'JB-EX1', label: 'EX JB (ZONE 1)' }]; m.layoutBcd(hz, { border: 'atomax' }); assert.ok(hz.notes.some(n => /60079/.test(n)) && hz.notes.some(n => /ATEX/.test(n)), 'hazardous-area notes on a site with a Zone 1 area'); }
   assert.deepStrictEqual(m.cableClashes(sheets[0].prims), [], 'northwich no cable clashes');
   console.log('northwich bcd ok: one box per room, TEL-01 under the UPS, HOLD flagged, house notes');
 }

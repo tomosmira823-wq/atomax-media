@@ -575,6 +575,15 @@ function familyCfg(j) {
 }
 for (const c of ['atomax', 'bgen', 'pbe', 'ng']) { const j = readJson('borders/' + c + '.json'); if (j) for (const k of Object.keys(j)) FAMILY[k] = familyCfg(j[k]); }
 const SIZES = ['A3', 'A2', 'A1', 'A0'];
+// every sheet of one drawing on the same size (Tom, Dec 2026: an A2 sheet 1 with an A1 sheet 2 is weird). While a drawing's sheets are
+// laid out again at the size of its biggest sheet, nothing smaller than MIN_PAGE is picked
+let MIN_PAGE = 0;
+const sizesFrom = () => SIZES.filter(sz => (PAGE_RANK[sz] || 0) >= MIN_PAGE);
+function sameSize(build) {
+  const first = build(); if (!Array.isArray(first) || first.length < 2) return first;
+  const ranks = first.map(x => PAGE_RANK[x.page] || 0), top = Math.max(...ranks); if (ranks.every(r => r === top)) return first;
+  const was = MIN_PAGE; MIN_PAGE = top; try { const again = build(); return Array.isArray(again) && again.length > 1 && again.every(x => (PAGE_RANK[x.page] || 0) === Math.max(...again.map(y => PAGE_RANK[y.page] || 0))) ? again : first; } finally { MIN_PAGE = was; }
+}
 // the border for a company: the size asked for, else the smallest sheet the drawing fits at 1:1
 // the drawing fits a sheet if it fits its drawing area, keeping clear of the CDM box (beside it, or above it)
 const fitsIn = (B, W, H) => { const bw = B.box.x1 - B.box.x0 - 4, bh = B.box.y1 - B.box.y0 - 4; if (!B.keepOut) return W <= bw && H <= bh; const k = B.keepOut; return (W <= bw && H <= B.box.y1 - k.y1 - 4) || (W <= k.x0 - B.box.x0 - 4 && H <= bh); };
@@ -582,7 +591,7 @@ function resolveBorder(company = 'atomax', size = '', W = 0, H = 0) {
   const own = company === 'ng';   // National Grid has its own sizes only (A2, A1, A0)
   const fam = (sz) => FAMILY[`${company}-${sz}`] || (own ? null : FAMILY[`atomax-${sz}`]);
   if (size && fam(size)) return fam(size);
-  for (const sz of SIZES) { const B = fam(sz); if (B && fitsIn(B, W, H)) return B; }
+  for (const sz of sizesFrom()) { const B = fam(sz); if (B && fitsIn(B, W, H)) return B; }
   return fam('A0');
 }
 const BORDERS = {
@@ -930,9 +939,13 @@ function standardBcdNotes(spec) {
   const repeats = (a, b) => { const A = nw(a), B = nw(b); if (!A.size) return true; let k = 0; for (const w of A) if (B.has(w)) k++; return k / A.size >= 0.8; };
   const own = []; for (const n of notes) { if (BCD_STANDARD_NOTES.some(([re, t]) => re.test(n) || repeats(n, t))) continue; if (own.some(o => repeats(n, o))) continue; own.push(n); }
   const first = own.length && /DERIVED|TAKEN FROM|INFORMATION FROM|BASED ON/i.test(own[0]) ? [own.shift()] : [];
-  spec.notes = [...first, ...BCD_STANDARD_NOTES.map(([, t]) => t), ...own];
+  // the hazardous-area and ATEX notes only on a job that has hazardous areas (Tom, Dec 2026)
+  const hazardous = /hazardous|\batex\b|\bzone\s*[0-2]\b|\bzone\s*2[0-2]\b|\bex\s?(d|e|i|ia|ib|n|p)\b|\bex-proof|60079|dsear/i.test(JSON.stringify({ t: spec.title, n: spec.nodes, c: spec.cables, a: spec.areas, own }));
+  const house = BCD_STANDARD_NOTES.filter(([re]) => hazardous || !(re.test('60079') || re.test('ATEX')));
+  spec.notes = [...first, ...house.map(([, t]) => t), ...own];
 }
-function layoutBcd(spec, opts = {}) {
+function layoutBcd(spec, opts = {}) { return sameSize(() => layoutBcd0(spec, opts)); }
+function layoutBcd0(spec, opts = {}) {
   standardBcdNotes(spec);
   const model = bcdModel(spec);
   if (!model.cables.length) throw new Error('The BCD has no cables');
@@ -1277,7 +1290,7 @@ function layoutPanelBcd(spec, model, opts = {}) {
     let B = opts.noTitle ? null : borderOf(key, bb.x1 - bb.x0, bb.y1 - bb.y0);
     if (opts._single && B && !(opts.border && opts.border.geo)) { const big = FAMILY[`${B.company}-A0`] || B; if (!placeIn(big, sh.prims, bb)) { if (process.env.AMO_DEBUG) console.error('single sheet: does not fit', big.page, 'needs', Math.round(bb.x1 - bb.x0), 'x', Math.round(bb.y1 - bb.y0), 'box', big.box); return null; } }
     // the smallest sheet the drawing AND its notes fit
-    if (B && !(opts.border && opts.border.geo) && !/-A\d$/.test(key) && FAMILY[`${B.company}-A0`]) for (const sz of SIZES) { const Cb = FAMILY[`${B.company}-${sz}`]; if (Cb && placeIn(Cb, sh.prims, bb) && notesFit(Cb, spec)) { B = Cb; break; } }
+    if (B && !(opts.border && opts.border.geo) && !/-A\d$/.test(key) && FAMILY[`${B.company}-A0`]) for (const sz of sizesFrom()) { const Cb = FAMILY[`${B.company}-${sz}`]; if (Cb && placeIn(Cb, sh.prims, bb) && notesFit(Cb, spec)) { B = Cb; break; } }
     const sspec = opts._single ? spec : { ...spec, title: [baseTitle[0] || 'BLOCK CABLE DIAGRAM', ...baseTitle.slice(1, 2), [sh.P, shortName(sh.P)].filter(Boolean).join(' '), sheets.length > 1 ? `SHEET ${i + 1}` : ''].filter(Boolean).join('\n') };
     const f = frame(sh.prims, sspec, bb.y0 - 4, bb.y1, bb.x1, '', { fixed: true, noTitle: !!opts.noTitle, border: B, fill: { ...(opts.fill || {}), sht: String(i + 1), shtx: String(sheets.length) } });
     return { prims: sh.prims, bounds: f.bounds, content: f.content, sheet: f.sheet, page: f.page, border: f.border, label: sheets.length > 1 ? `SHEET ${i + 1} OF ${sheets.length}` : '', boxes: sh.boxes, cables: sh.cables };
@@ -1424,7 +1437,7 @@ function layoutPowerBcd(spec, model, opts = {}) {
   const clash = cableClashes(prims); if (clash.length && !process.env.AMO_NOCLASH) throw new Error('BCD layout has cables that overlap or cross (' + clash.slice(0, 3).join('; ') + '). Not saved.');
   const bb = primsBounds(prims); if (process.env.AMO_DBG) console.error('power bcd size', Math.round(bb.x1 - bb.x0), Math.round(bb.y1 - bb.y0)); const key = opts.border && opts.border.geo ? opts.border : (String(opts.border || 'atomax'));
   let B = opts.noTitle ? null : borderOf(key, bb.x1 - bb.x0, bb.y1 - bb.y0);
-  if (B && !(opts.border && opts.border.geo) && !/-A\d$/.test(key) && FAMILY[`${B.company}-A0`]) for (const sz of SIZES) { const C = FAMILY[`${B.company}-${sz}`]; if (C && placeIn(C, prims, bb) && notesFit(C, spec)) { B = C; break; } }
+  if (B && !(opts.border && opts.border.geo) && !/-A\d$/.test(key) && FAMILY[`${B.company}-A0`]) for (const sz of sizesFrom()) { const C = FAMILY[`${B.company}-${sz}`]; if (C && placeIn(C, prims, bb) && notesFit(C, spec)) { B = C; break; } }
   const f = frame(prims, spec, bb.y0 - 4, bb.y1, bb.x1, '', { fixed: true, noTitle: !!opts.noTitle, border: B, fill: { sht: '1', shtx: '1', ...(opts.fill || {}) } });   // a sheet of several keeps its own number
   return { prims, bounds: f.bounds, content: f.content, sheet: f.sheet, page: f.page, border: f.border, label: '', boxes, cables: cables.map(c => String(c.no || '')) };
 }
@@ -1691,7 +1704,8 @@ function stageWords(rev, later = false) {
 // over sheets 1..n in order, the incomers on sheet 1, the bus carried on with an arrow ("CONTINUED ON SHEET 2") and picked up again on
 // the next sheet. Smaller sheets read better than one A0 with the drawing in a strip across the middle. spec.oneSheet keeps it on one.
 const PAGE_RANK = { A3: 0, A2: 1, A1: 2, A0: 3 };
-function sldSheets(spec, opts = {}) {
+function sldSheets(spec, opts = {}) { return sameSize(() => sldSheets0(spec, opts)); }
+function sldSheets0(spec, opts = {}) {
   const one = layoutSld(spec, opts);   // the drawing as one sheet (this also settles the spec's notes and kinds)
   if (spec._legendCut) { (spec._warnings = spec._warnings || []).push(`${spec._legendCut} legend symbol(s) did not fit the notes column`); delete spec._legendCut; }
   const key = spec.boards ? 'boards' : 'busbars', top = spec[key] || [];
