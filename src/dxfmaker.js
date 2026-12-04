@@ -980,10 +980,16 @@ function layoutPanelBcd(spec, model, opts = {}) {
   // a cable drawn on two sheets (panel to panel, or through a device shown on both) is labelled in full on one sheet only, the other
   // sheet gives its number and SEE SHEET n: on the sheet where it does not end at a link label, else on its source panel's sheet
   const ABBR = new Map();
-  // the whole BCD on ONE sheet (Tom: as simple as it can be); split one sheet per panel only when it will not fit even on A0
+  // the whole BCD on one sheet while it fits A2 (Tom: as simple as it can be); a sheet per panel when that gives smaller pages (Tom, Dec 2026: smaller borders, more pages)
   if (!opts._dry && !opts._single && !opts._split && spec.layout !== 'per-panel') {
     // one sheet first; then the columns closed up (two steps) before giving up and splitting a sheet per panel
-    for (const tight of [0, 1, 2]) { const saved = spec._warnings; let one = null; try { one = layoutPanelBcd(spec, model, { ...opts, _single: true, _tight: tight }); } catch (e) { if (process.env.AMO_DEBUG) console.error('single sheet (tight ' + tight + '):', e.message); } if (one) return one; spec._warnings = saved; }
+    for (const tight of [0, 1, 2]) { const saved = spec._warnings; let one = null; try { one = layoutPanelBcd(spec, model, { ...opts, _single: true, _tight: tight }); } catch (e) { if (process.env.AMO_DEBUG) console.error('single sheet (tight ' + tight + '):', e.message); } if (one) {
+        // Tom (Dec 2026): the smallest border that works and more pages, not one big sheet with space above and below. One sheet only
+        // while it fits A2 or smaller, or when a sheet per panel would not come out any smaller
+        const r1 = Math.max(...one.map(x => PAGE_RANK[x.page] || 0));
+        if (r1 >= 2 && !spec.oneSheet) { let split = null; const w0 = spec._warnings; try { split = layoutPanelBcd(spec, model, { ...opts, _split: true }); } catch {} const r2 = split && split.length <= 6 ? Math.max(...split.map(x => PAGE_RANK[x.page] || 0)) : 9; if (r2 < r1) return split; spec._warnings = w0; }
+        return one; }
+      spec._warnings = saved; }
   }
   if (!opts._dry && !opts._single) {
     const saved = spec._warnings, on = layoutPanelBcd(spec, model, { ...opts, _dry: true }); spec._warnings = saved;
@@ -1685,6 +1691,23 @@ function sldSheets(spec, opts = {}) {
   const one = layoutSld(spec, opts);   // the drawing as one sheet (this also settles the spec's notes and kinds)
   if (spec._legendCut) { (spec._warnings = spec._warnings || []).push(`${spec._legendCut} legend symbol(s) did not fit the notes column`); delete spec._legendCut; }
   const key = spec.boards ? 'boards' : 'busbars', top = spec[key] || [];
+  // a main board feeding sub-boards (MSB-01 -> MCC-01, MCC-02): each big sub-board on its own sheet, the main sheet ending each of
+  // those feeders at "MCC-01 SEE SHEET n" (Tom, Dec 2026: the smallest border that works and more pages)
+  if (!opts.template && !spec.oneSheet && !opts._noSub && (PAGE_RANK[one.page] || 0) >= 2 && top.length === 1) {
+    const subs = []; const main = JSON.parse(JSON.stringify(spec)), mb = main[key][0], mainName = String(mb.label || 'MAIN BOARD').split(/\\n|\n/)[0];
+    for (const f of mb.feeders || []) { const i = (f.chain || []).findIndex(it => it && it.board && (it.board.feeders || []).length >= 3); if (i < 0) continue;
+      const sub = f.chain[i].board, subName = String(sub.label || 'BOARD').split(/\\n|\n/)[0], cab = f.chain.slice(0, i).reverse().find(it => it && it.symbol === 'cable'), cabNo = cab ? String(cab.label || '').split(/\\n|\n/)[0] : '';
+      subs.push({ sub, subName, cabNo }); f.chain = [...f.chain.slice(0, i), { symbol: 'load', label: `${subName}\nSEE SHEET ${subs.length + 1}`, enclosure: sub.enclosure }]; }
+    if (subs.length) {
+      const n = subs.length + 1, title = String(spec.title || 'SINGLE LINE DIAGRAM'), outs = [];
+      main.title = `${title}\nSHEET 1 OF ${n}`;
+      outs.push(layoutSld(main, { ...opts, fill: { ...(opts.fill || {}), sht: '1', shtx: String(n) } }));
+      subs.forEach((x, k) => { const s2 = JSON.parse(JSON.stringify(spec)); s2[key] = [{ ...x.sub, incomers: (x.sub.incomers || []).length ? x.sub.incomers : [{ chain: [{ symbol: 'supply', label: `FROM ${mainName}${x.cabNo ? ' VIA ' + x.cabNo : ''}\n(SHEET 1)` }] }] }]; s2.notes = []; s2.title = `${title}\nSHEET ${k + 2} OF ${n}`;
+        outs.push(layoutSld(s2, { ...opts, fill: { ...(opts.fill || {}), sht: String(k + 2), shtx: String(n) } })); });
+      const rank = Math.max(...outs.map(o => PAGE_RANK[o.page] || 0));
+      if (rank < (PAGE_RANK[one.page] || 0)) return outs.map((o, i) => ({ ...o, label: `SHEET ${i + 1} OF ${n}` }));
+    }
+  }
   if (opts.template || spec.oneSheet || (PAGE_RANK[one.page] || 0) < 3 || top.length !== 1 || ((top[0].feeders || []).length < 6)) return [{ ...one, label: '' }];
   const feeders = top[0].feeders, title = String(spec.title || 'SINGLE LINE DIAGRAM'); let best = null;
   for (let n = 2; n <= 4; n++) {

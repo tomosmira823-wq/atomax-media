@@ -12,10 +12,12 @@ for (const n of [1, 3, 7, 10, 15, 30]) {
 }
 assert.ok(m.cableClashes([{ t: 'pline', layer: 'BCD-CABLE', pts: [[0, 0], [10, 0], [10, -10]] }, { t: 'line', layer: 'BCD-CABLE', x1: 5, y1: 5, x2: 5, y2: -5 }]).length === 1);
 console.log('bcd ok: no overlapping or crossing cables');
-// the Atomax panel BCD (going down): the whole site on ONE sheet when it fits A0 (Tom: as simple as it can be), every cable once, no crossings
+// the Atomax panel BCD (going down): a sheet per panel when one sheet would need A1/A0 (Tom, Dec 2026); the one-sheet layout still every cable once, no crossings
 {
   const fs = require('fs'), path = require('path');
   const spec = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'hollins-bcd.json'), 'utf8'));
+  { const split = m.layoutBcd(JSON.parse(JSON.stringify(spec)), { border: 'atomax' }); assert.ok(split.length > 1 && split.every(x => ['A3', 'A2', 'A1'].includes(x.page)), 'too big for A2 on one sheet: a sheet per panel on smaller borders, not one A0: ' + split.map(x => x.page)); }   // Tom, Dec 2026
+  spec.oneSheet = true;   // the whole site on one sheet when asked: still every cable once, no crossings
   const sheets = m.layoutBcd(spec, { border: 'atomax' });
   assert.strictEqual(sheets.length, 1, 'one sheet'); assert.strictEqual(new Set(sheets[0].cables).size, sheets[0].cables.length, 'each cable drawn once');
   const onSheets = new Set(sheets.flatMap(s => s.cables));
@@ -52,7 +54,7 @@ console.log('bcd ok: no overlapping or crossing cables');
     const tx = m.layoutBcd(sp, { border: 'atomax' }).flatMap(s => s.prims).filter(p => p.t === 'text').map(p => p.text);
     assert.ok(tx.includes('XLPE/SWA/LSZH EMC SCREENED') && tx.includes('600/1000V - 55m'), 'long type split'); }
   // Tom's third X021126 run (types with voltages, Dex's long descriptions, 14 notes): every sheet on A1, nothing reported
-  { const one = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'hollins-bcd-run3.json'), 'utf8')), o = m.layoutBcd(one, { border: 'atomax' });
+  { const one = { ...JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'hollins-bcd-run3.json'), 'utf8')), oneSheet: true }, o = m.layoutBcd(one, { border: 'atomax' });
     assert.strictEqual(o.length, 1, 'run 3 on one sheet'); assert.deepStrictEqual(one._warnings || [], [], 'run 3 one sheet no warnings');
     const ot = o[0].prims.filter(p => p.t === 'mtext').map(p => p.text.replace(/\n/g, ' '));
     assert.ok(ot.some(t => /TO FT-01 OUTLET FLOW METER/.test(t) && /SHOWN UNDER DB-03/.test(t)), 'a device fed from two places hangs under its power supply (DB-03); the signal pair from MCC-01 ends at a pointer to it');
@@ -98,7 +100,8 @@ console.log('bcd ok: no overlapping or crossing cables');
 {
   const fs = require('fs'), path = require('path');
   const spec = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'northwich-bcd.json'), 'utf8'));
-  const sheets = m.layoutBcd(spec, { border: 'atomax' }); assert.strictEqual(sheets.length, 1, 'northwich on one sheet');
+  { const d = m.layoutBcd(JSON.parse(JSON.stringify(spec)), { border: 'atomax' }); assert.ok(d.every(x => ['A3', 'A2', 'A1'].includes(x.page)), 'northwich: no A0 page: ' + d.map(x => x.page)); }
+  spec.oneSheet = true; const sheets = m.layoutBcd(spec, { border: 'atomax' }); assert.strictEqual(sheets.length, 1, 'northwich on one sheet');
   const texts = m.flatPrims(sheets[0].prims).filter(p => p.t === 'text' || p.t === 'mtext').map(p => String(p.text).replace(/\n/g, ' '));
   const count = (s) => texts.filter(t => t === s).length;
   assert.strictEqual(count('LV SWITCHROOM'), 1, 'one LV switchroom box, got ' + count('LV SWITCHROOM'));

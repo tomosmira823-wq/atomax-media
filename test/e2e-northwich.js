@@ -148,7 +148,9 @@ const step = (name, fn) => { try { const r = fn(); if (r && r.then) return r.the
     assert.deepStrictEqual(spec._warnings || [], []); return L.sheet;
   });
   await step('BCD drawn right: each room once (pump hall + its earth bar), TEL-01 under the UPS, HOLD, house notes, LENGTH TBC', () => {
-    const spec = JSON.parse(fs.readFileSync(path.join(dir73, 'X071126-01-71-0001_P01.spec.json'), 'utf8')); const S = dxfmaker.layoutBcd(spec, { border: 'atomax' }); const T = texts(S[0].prims);
+    const spec = JSON.parse(fs.readFileSync(path.join(dir73, 'X071126-01-71-0001_P01.spec.json'), 'utf8'));
+    { const D = dxfmaker.layoutBcd(JSON.parse(JSON.stringify(spec)), { border: 'atomax' }); assert.ok(D.every(x => x.page !== 'A0'), 'no A0 page (smaller borders, more sheets): ' + D.map(x => x.page)); }
+    spec.oneSheet = true; const S = dxfmaker.layoutBcd(spec, { border: 'atomax' }); const T = texts(S[0].prims);
     assert.strictEqual(S.length, 1); for (const r of ['LV SWITCHROOM', 'CHLORINE STORE', 'OFFICE', 'TREATED WATER RESERVOIR']) assert.strictEqual(T.filter(t => t === r).length, 1, r + ' once');
     assert.ok(T.filter(t => t === 'PUMP HALL').length <= 2, 'pump hall + at most the earth bar');
     assert.ok(T.some(t => /TO TEL-01[\s\S]*SHOWN UNDER UPS-01/.test(t)), 'TEL-01 under its power supply');
