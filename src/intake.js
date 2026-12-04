@@ -586,7 +586,7 @@ HOW YOU WORK NOW (this replaces any instruction above about replying with the sp
 You are working with tools, like a draughtsman at a CAD station. You never reply with the spec: you pass it to make_drawing, then you LOOK at what came out and fix it.
 1. Read the inputs you were given. Open the skill for this kind of drawing with the Skill tool before you start, and follow it.
 2. Start from the closest real drawing when there is one (the current revision on file, the client's drawing, a similar Atomax drawing): look at it with render_drawing / zoom. For a revision or a small change to a drawing that exists as a DXF, edit that DXF with edit_dxf (find_entities gives you handles) rather than redrawing it. For a new drawing, make_drawing(spec).
-3. Before you hand over, EVERY time: render_drawing the whole sheet; zoom into at least the title block, the revision box and the busiest parts; run_checks. Fix what is wrong (make_drawing again with a corrected spec, or edit_dxf on the result) and look again.
+3. Before you hand over, EVERY time: render_drawing EVERY sheet (a drawing of several sheets: look at each one, they are side by side in the DXF; use zoom on each sheet's area); zoom into at least the title block, the revision box and the busiest parts; run_checks. Fix what is wrong (make_drawing again with a corrected spec, or edit_dxf on the result) and look again.
 4. At most 5 rounds of fixing. Then hand over, with a clear list of what is still wrong.
 5. A value only Tom can give (not in the files, not in the standards)? ask_tom, then hand over what you have.
 6. You may write notes only in your work folder. The job's files are never changed: every change is a new file.
@@ -756,7 +756,9 @@ FINAL REPLY: JSON only, nothing else: {"final":"<file name of the DXF to issue, 
         const onList = job.drawings.find(d => want.test(d.title) && !/^TBC-/.test(d.no) && /to do|live/i.test(d.status || 'Live'));
         spec.drawingNumber = onList ? onList.no : (desk.proposeNumber(job, spec.kind === 'bcd' ? 'BCD' : spec.kind === 'earthing' ? 'earthing' : 'SLD', [], job.id, [], true) || 'TBC');
       }
-      if (job && queries.length && !draftDir) { try { desk.addInputs(job.id, { questions: queries, fromEmail: 'Dex (drawing ' + (spec.drawingNumber || spec.title || '') + ')' }); } catch {} }
+      // only real questions for the client go to the RFI register: "C-206 deleted so not drawn" or "ratings TBC (RFI-003)" are Dex's own notes, not asks
+      const asks = queries.filter(q => /\?\s*$/.test(String(q).trim()) || /^(please|confirm|advise|provide|what|which|who|where|when|is|are|can|could|should|do|does)\b/i.test(String(q).trim())).filter(q => !/\(RFI-\d+\)/i.test(q));
+      if (job && asks.length && !draftDir) { try { desk.addInputs(job.id, { questions: asks, fromEmail: 'Dex (drawing ' + (spec.drawingNumber || spec.title || '') + ')' }); } catch {} }
       // the drawing's own place in an Atomax project folder (7.3 Block Diagrams, 7.4 Single Line Diagrams, 6.3 for instrument BCDs ...)
       const outKind = spec.kind === 'bcd' ? ((job && /^05$/.test(require('./jobdesk').load(job.id).disc || '')) || /instrument|\bRIO\b|loop/i.test(request) ? 'bcd-instrument' : 'bcd') : spec.kind === 'earthing' ? 'earthing' : 'sld';
       const realOut = (job && BIZ.outputDirFor(job.id, outKind)) || path.join(userDir(), 'dxf-made'), outDir = draftDir || realOut;   // a draft (the agent trying it out) goes in its work folder; the revision history is read from the real folder

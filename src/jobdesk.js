@@ -267,7 +267,7 @@ function sameDeliverable(a, b) {
   // (Ashgill Moor, Dec 2026: the email and the scope each listed the cable schedule, sizing calcs, protection schedule and report, in other words)
   // one SLD / BCD per set of boards: two titles naming the same boards (MSB-01, MCC-01, MCC-02) are one drawing
   const kk = (t) => (/single line|\bsld\b/i.test(t) ? 'sld' : /block cable|\bbcd\b/i.test(t) ? 'bcd' : '');
-  if (kk(a) && kk(a) === kk(b)) { const ta = [...tagsIn(a)].sort().join(), tb = [...tagsIn(b)].sort().join(); if (ta && ta === tb) return true; }
+  if (kk(a) && kk(a) === kk(b)) { const A1 = tagsIn(a), B1 = tagsIn(b); if (A1.size && B1.size && ([...A1].every(t => B1.has(t)) || [...B1].every(t => A1.has(t)))) return true; }   // the same boards, or one board of a set already on the list (the email's "SLD - MSB-01, MCC-01 and MCC-02" covers the scope's "SLD for MCC-01")
   const ka = oneOffKind(a), kb = oneOffKind(b);
   return !!ka && ka === kb && (['protection', 'report', 'fee', 'fault'].includes(ka) || qualifiers(a) === qualifiers(b));   // a protection study's 'HV discrimination' is part of the one study
 }

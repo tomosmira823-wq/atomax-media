@@ -164,7 +164,9 @@ FINAL REPLY: JSON only: {"say":"one to four short sentences to Tom","still_wrong
     const say = [String(j.say || '').trim(), ...questions.filter(q => !String(j.say || '').includes(q))].filter(Boolean).join(' ');
     const stillWrong = (Array.isArray(j.still_wrong) ? j.still_wrong : []).map(String).filter(Boolean);
     const agentInfo = { steps: r.steps.map(x => x.line), turns: r.turns, costUsd: r.costUsd, ms: r.ms, rounds, stillWrong, skillsLoaded: r.skills, workDir };
-    const reply = last && !questions.length ? (role === 'word' ? { say, document: last } : { say, workbook: last }) : { say: say || `${who} did not write anything.` };
+    // a draft was written: it is filed as the P01 with its holds, and anything the agent still wants to ask goes with it as a note to Tom
+    // (Ashgill Moor: Wren wrote the calcs with every hold marked, then asked "happy to issue on that basis?" and nothing was filed)
+    const reply = last ? (role === 'word' ? { say: questions.length ? `${say} (Filed as P01 with the holds marked; answer when you can and I'll update it.)` : say, document: last } : { say: questions.length ? `${say} (Filed as P01 with the holds marked; answer when you can and I'll update it.)` : say, workbook: last }) : { say: say || `${who} did not write anything.` };
     return { reply, agentInfo, results };
   }
 

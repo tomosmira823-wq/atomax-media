@@ -924,7 +924,11 @@ const BCD_STANDARD_NOTES = [
 function standardBcdNotes(spec) {
   if (spec.style === 'ng' || spec.style === 'national-grid') return;   // National Grid BCDs carry their own notes
   const notes = (spec.notes || []).map(String).filter(n => n.trim());
-  const own = notes.filter(n => !BCD_STANDARD_NOTES.some(([re]) => re.test(n)));   // the drawing's own notes, the house ones taken out
+  // the drawing's own notes, the house ones taken out, and any that only repeat a house note or each other in other words
+  // (Ashgill Moor: "ALL CABLES TO BE INSTALLED IN ACCORDANCE WITH BS 7671:2018" and "ALL CABLES COPPER CONDUCTORS, 600/1000V" twice)
+  const nw = (t) => new Set(String(t).toUpperCase().replace(/[^A-Z0-9]+/g, ' ').split(' ').filter(w => w.length > 2));
+  const repeats = (a, b) => { const A = nw(a), B = nw(b); if (!A.size) return true; let k = 0; for (const w of A) if (B.has(w)) k++; return k / A.size >= 0.8; };
+  const own = []; for (const n of notes) { if (BCD_STANDARD_NOTES.some(([re, t]) => re.test(n) || repeats(n, t))) continue; if (own.some(o => repeats(n, o))) continue; own.push(n); }
   const first = own.length && /DERIVED|TAKEN FROM|INFORMATION FROM|BASED ON/i.test(own[0]) ? [own.shift()] : [];
   spec.notes = [...first, ...BCD_STANDARD_NOTES.map(([, t]) => t), ...own];
 }
