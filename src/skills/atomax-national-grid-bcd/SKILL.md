@@ -65,7 +65,7 @@ Pick in this order and say which one was used and why:
 
 **Sheet size:** default **A1** (841 × 594). The template text heights (3.0 equipment, 2.4 states, 1.5 circuit lists) are 1:1 sizes for A1. Only use A3 if David or the client asks. A3 at half scale would print the 1.5 circuit lists at 0.75 mm, which is unreadable. So for A3, draw at A3 sheet size and scale every text height and box by 0.7 (minimum circuit-list text 1.8 mm on A3), or keep A1 and tell David.
 
-If the diagram does not fit one A1 at these sizes, spread it over more A1 sheets (continuation arrows between sheets) rather than going up to A0; never shrink the text.
+If the diagram does not fit one A1 at these sizes, spread it over more A1 sheets (continuation arrows between sheets) rather than going up to A0; never shrink the text (the A3 scaling above only when David or the client asks for A3).
 
 **Title block:**
 - Border is a block with ATTDEFs → insert with `add_auto_attribs({tag: value})`. Map the fields by reading the tags first. Print them.

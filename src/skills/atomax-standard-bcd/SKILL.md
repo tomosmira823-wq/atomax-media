@@ -67,7 +67,7 @@ If David isn't there to answer, take the values from the source, put TBC, and li
 
 ## Step 2 – What goes on the drawing
 
-- Every cable on the source, and nothing else, **on ONE sheet**: the main board at the top, what feeds it above, everything it feeds below, each board's own devices under that board (the smallest sheet it fits at 1:1, A0 if need be). Split one sheet per panel only when it will not fit even on A0.
+- Every cable on the source, and nothing else: the main board at the top, what feeds it above, everything it feeds below, each board's own devices under that board. Use the **smallest border that works and more sheets** rather than one big sheet with empty space above and below: when it will not fit an A3 / A2 at 1:1, split it over 2-4 sheets of that size (continuation arrows and `CONTINUED ON SHEET n` between them) rather than going up to A1 / A0.
 - Each cable and each device is drawn once. A cable to something already shown in another branch (e.g. DB-03 to FT-01, which hangs under MCC-01) ends at a short label: `TO FT-01 OUTLET FLOW METER (SHOWN UNDER MCC-01)`.
 - A board feeding several things is a long box spanning everything under it, never a motor circle (a 'motor control centre' is a board).
 - Spare ways with no cable: left off, said in a note.
