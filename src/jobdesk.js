@@ -262,16 +262,29 @@ function sameDeliverable(a, b) {
   // the same headline word for word, one of them with notes after a colon ("Design report" / "Design report: design basis, assumptions")
   const plain = (t) => String(t || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim(), colon = (t) => String(t || '').split(/\s*:\s+/)[0];
   if ((/:\s/.test(a) || /:\s/.test(b)) && plain(colon(a)).length >= 5 && plain(colon(a)) === plain(colon(b))) return true;
-  return close(A0, B0) || close(dwords(headOf(a)), dwords(headOf(b))) || close(dwords(headOf(a)), B0) || close(A0, dwords(headOf(b)));
+  if (close(A0, B0) || close(dwords(headOf(a)), dwords(headOf(b))) || close(dwords(headOf(a)), B0) || close(A0, dwords(headOf(b)))) return true;
+  // a job has one of each of these documents: the email's "Design report" and the scope's "Design report summarising design basis..." are one
+  // (Ashgill Moor, Dec 2026: the email and the scope each listed the cable schedule, sizing calcs, protection schedule and report, in other words)
+  // one SLD / BCD per set of boards: two titles naming the same boards (MSB-01, MCC-01, MCC-02) are one drawing
+  const kk = (t) => (/single line|\bsld\b/i.test(t) ? 'sld' : /block cable|\bbcd\b/i.test(t) ? 'bcd' : '');
+  if (kk(a) && kk(a) === kk(b)) { const ta = [...tagsIn(a)].sort().join(), tb = [...tagsIn(b)].sort().join(); if (ta && ta === tb) return true; }
+  const ka = oneOffKind(a), kb = oneOffKind(b);
+  return !!ka && ka === kb && (['protection', 'report', 'fee', 'fault'].includes(ka) || qualifiers(a) === qualifiers(b));   // a protection study's 'HV discrimination' is part of the one study
 }
+const ONE_OFF = [['cables', /\bcable schedule\b/], ['sizing', /\bcable sizing\b|\bsizing calc/], ['protection', /\bprotection (settings?|co-?ordination|discrimination)\b|\bdiscrimination study\b/], ['fault', /\bfault (level|current) (calc|study|assessment)/], ['report', /\bdesign report\b/], ['register', /\bdocument register\b|\bdrawing register\b/], ['rfi', /\brfi (register|schedule)\b/], ['fee', /\bfee proposal\b/]];
+const oneOffKind = (t) => { const x = String(t || '').toLowerCase(); const k = ONE_OFF.find(([, re]) => re.test(x)); return k ? k[0] : ''; };
+// words that make two documents of the same kind different ones (an instrument cable schedule is not the power one)
+const qualifiers = (t) => [...new Set((String(t || '').toLowerCase().replace(/\([^)]*\)/g, ' ').match(/\b(instrument(ation)?|control|power|hv|lv|11 ?kv|33 ?kv|earthing|lighting|fire|data|telecoms?|phase \d+|stage \d+|area \d+|sheet \d+)\b/g) || []).map(w => w.replace(/\s+/g, '')))].sort().join(',');
 function addDeliverables(id, list, opts = {}) {
   const job = jobOf(id); if (!job || !Array.isArray(list) || !list.length) return [];
   const added = [], taken = []; let renamed = false;
-  for (const dl0 of list) {
+  for (let dl0 of list) {
+    if (dl0.no && (opts.clientFiles || []).some(f => String(f).toUpperCase().includes(String(dl0.no).trim().toUpperCase()))) { const { no, rev, file, path: pth, ...rest } = dl0; dl0 = rest; }   // the client's own document (HPE-2291-E-CS-001 filed in Schedules) is not ours: the deliverable stays to be made
     if (dl0.no) {   // a document Atomax already has in the job folder (matched by Eli): its own number, title and latest revision
       const no = String(dl0.no).trim(), up = no.toUpperCase(); if (!no || job.drawings.some(d => d.no.toUpperCase() === up || (d.alt && d.alt.toUpperCase() === up)) || added.some(a => a.no.toUpperCase() === up)) continue;   // on the list already, under this number or as our number beside the client's
       const kt = kindTag(dl0.type, dl0.title); added.push({ no, title: titleFor(no, dl0.title, dl0.file || dl0.path || ''), rev: String(dl0.rev || ''), status: 'To do', type: String(dl0.type || ''), group: kt.group }); continue;
     }
+    if (opts.source !== 'eli-chat' && /\b(fee proposal|quotation|quote|programme and fee|fee and programme)\b/i.test(`${dl0.title || ''} ${dl0.type || ''}`)) continue;   // our price is Tom's (a documents task), not a deliverable for the client
     const sc = setCount(dl0.title || dl0.type, dl0.qty), dl = { ...dl0, title: cap(sc.title) };
     const qty = Math.max(1, Math.min(60, sc.qty));
     // a set the list already holds as one row ("IS loop drawings (16 off)" from an earlier read, no work on it): that row becomes sheet 1
@@ -298,19 +311,22 @@ function addDeliverables(id, list, opts = {}) {
 // ---------- inputs and RFIs ----------
 function addInputs(id, { inputs = [], missing = [], questions = [], fromEmail = '', received = [] }) {
   const d = load(id);
-  for (const x of inputs) { if (!x || !x.name) continue; const old = d.inputs.find(i => i.name.toLowerCase() === String(x.name).toLowerCase()); if (old) { if (x.rev) old.rev = x.rev; old.received = today(); } else d.inputs.push({ name: String(x.name), rev: String(x.rev || ''), what: String(x.what || ''), received: today(), from: fromEmail }); }
   // never asked of the client: something that has already come (it is in the job folder, or was received), and Atomax's own business
   // (our numbering, area codes, title blocks, fees, quotes, orders): those are for Tom, not an RFI
-  let have = []; try { const job = jobOf(id), P = require('./projects').load(job.id); have = [...((P && P.files) || []).map(f => f.rel.split(/[\\/]/).pop().replace(/\.[^.]+$/, '')), ...d.inputs.filter(i => i.received).map(i => i.name)]; } catch {}
+  let have = []; try { const job = jobOf(id), P = require('./projects').load(job.id); have = ((P && P.files) || []).map(f => f.rel.split(/[\\/]/).pop().replace(/\.[^.]+$/, '')); } catch {}
   have.push(...received.map(n => String(n).replace(/\.[^.]+$/, '')));
-  const ours = /\barea code\b|atomax (drawing |document )?number|\bnumbering\b|title block requirement|fee proposal|\bquotation\b|purchase order|\border (to proceed|confirm)|priced scope/i;
+  const ours = /\barea code\b|atomax (drawing |document )?number|\b(drawing|document|doc|atomax|hpe|client|dual) numbering\b|numbering (system|convention|requirement)|\b(BS|BS EN|IEC|EN|ISO|ENA)\s?\d{3,}|title block requirement|fee proposal|\bquotation\b|purchase order|\border (number|to proceed|confirm)|priced scope|atomax'?s? (c-series |revision|rev)|sheet count|how many sheets|one sheet per/i;
   const STOP = new Set(['the', 'a', 'an', 'of', 'for', 'to', 'and', 'please', 'send', 'latest', 'copy', 'current', 'full', 'any', 'with', 'from', 'on', 'in', 'x']);
   const words = (t) => String(t || '').toLowerCase().replace(/\([^)]*\)/g, ' ').replace(/^x\d{5,6}\s*-\s*/, '').split(/[^a-z0-9]+/).filter(w => w.length > 1 && !STOP.has(w));
   const already = (m) => { const want = words(m); return want.length > 0 && have.some(h => { const got = new Set(words(h)); return sameAsk(h, m) || want.every(w => got.has(w) || got.has(w.replace(/s$/, ''))); }); };
-  const fromTom = !fromEmail || /^Tom\b/i.test(fromEmail);   // Tom asked for it himself: raised as he wrote it
+  // an input is received only when the file came (attached, or in the job folder): a standard or document the email only names (BS 7671, the client's spec) is not
+  const files = [...have], gotFile = (n) => { const want = words(n); return want.length > 0 && files.some(h => { const got = new Set(words(h)); return want.filter(w => got.has(w)).length >= Math.min(want.length, 2) && want.slice(0, 3).every(w => got.has(w) || /^(rev|p\d+|c\d+)$/.test(w)); }); };
+  for (const x of inputs) { if (!x || !x.name) continue; const old = d.inputs.find(i => i.name.toLowerCase() === String(x.name).toLowerCase()); if (old) { if (x.rev) old.rev = x.rev; old.received = old.received || (gotFile(x.name) ? today() : ''); } else d.inputs.push({ name: String(x.name), rev: String(x.rev || ''), what: String(x.what || ''), received: gotFile(x.name) ? today() : '', referenced: !gotFile(x.name), from: fromEmail }); }
+  have = [...files, ...d.inputs.filter(i => i.received).map(i => i.name)];
+  const fromTom = /^Tom\b/i.test(fromEmail);   // Tom asked for it himself: raised as he wrote it
   const keepQ = (q) => fromTom || !ours.test(String(q || ''));
-  d.notAsked = [...(d.notAsked || []), ...missing.filter(already).map(m => ({ q: m, why: 'already received', at: today() })), ...questions.filter(q => !keepQ(q)).map(q => ({ q: String(q), why: "Atomax's own business: for Tom, not the client", at: today() }))].slice(-60);
-  const ask = [...missing.filter(m => !already(m)).map(m => 'Please send: ' + m), ...questions.filter(keepQ)];
+  d.notAsked = [...(d.notAsked || []), ...missing.filter(already).map(m => ({ q: m, why: 'already received', at: today() })), ...[...missing.filter(m => !already(m)), ...questions].filter(q => !keepQ(q)).map(q => ({ q: String(q), why: "Atomax's own business: for Tom, not the client", at: today() }))].slice(-60);
+  const ask = [...missing.filter(m => !already(m) && keepQ(m)).map(m => 'Please send: ' + m), ...questions.filter(keepQ)];
   for (const q of ask) { const t = String(q || '').trim(); if (!t || d.rfis.some(r => sameAsk(r.q, t))) continue; d.rfis.push({ no: nextRfiNo(d.rfis), q: t, status: 'Draft', raised: today(), answer: '', from: fromEmail }); }
   return save(id, d);
 }
@@ -318,8 +334,14 @@ function addInputs(id, { inputs = [], missing = [], questions = [], fromEmail = 
 function nextRfiNo(rfis) { const nums = (rfis || []).map(r => String(r.no || '').match(/^RFI-(\d+)$/i)).filter(Boolean); const pad = nums.length ? Math.max(...nums.map(m => m[1].length)) : 3; return 'RFI-' + String(Math.max(0, ...nums.map(m => +m[1])) + 1).padStart(pad, '0'); }
 // the same question asked twice in other words ("Please send: Bustleholm deliverables list" / "Please send the Bustleholm deliverables
 // list from 19 Oct") is one RFI: the words that carry meaning mostly overlap
-const askWords = (q) => new Set(String(q || '').toLowerCase().replace(/please (send|confirm|provide|advise)|can you|could you|at its latest revision|if (possible|you can)/g, ' ').split(/[^a-z0-9&]+/).filter(w => w.length > 1 && !/^(the|and|for|of|to|a|an|in|on|from|is|are|be|it|its|this|that|with|any|do|does|not|have|has|we|you|your|our|us|what|which|do|yet|one|list|if|not|or|as)$/.test(w)));
-function sameAsk(a, b) { const A = askWords(a), B = askWords(b); if (!A.size || !B.size) return String(a).toLowerCase() === String(b).toLowerCase(); let both = 0; for (const w of A) if (B.has(w)) both++; const small = Math.min(A.size, B.size); return (both >= 2 && both / small >= 0.75) || (both >= 3 && both / small >= 0.6); }
+const askWords = (q) => new Set(String(q || '').toLowerCase().replace(/data ?sheets?/g, 'datasheet').replace(/\btransformer (tx-?\d+)/g, '$1').replace(/please (send|confirm|provide|advise)|can you|could you|at its latest revision|if (possible|you can)/g, ' ').split(/[^a-z0-9&]+/).filter(w => w.length > 1 && !/^(the|and|for|of|to|a|an|in|on|from|is|are|be|it|its|this|that|with|any|do|does|not|have|has|we|you|your|our|us|what|which|do|yet|one|list|if|not|or|as)$/.test(w)));
+function sameAsk(a, b) { const A = askWords(a), B = askWords(b); if (!A.size || !B.size) return String(a).toLowerCase() === String(b).toLowerCase(); let both = 0; for (const w of A) if (B.has(w)) both++; const small = Math.min(A.size, B.size); if ((both >= 2 && both / small >= 0.75) || (both >= 3 && both / small >= 0.6)) return true;
+  // the same equipment (RMU-02, TX-01, MSB-01) and the same kind of thing asked for: one RFI, however it is worded (Ashgill Moor: "11 kV fault level at RMU-02 and HV fuse data" / "RMU-02 tee-off fuse switch and 80 A HV fuse data")
+  const ta = tagsIn(a), tb = tagsIn(b), shared = [...ta].filter(t => tb.has(t)); if (!shared.length) return false;
+  if (shared.some(t => (t.match(/-/g) || []).length >= 2)) return true;   // the same document number (PWS-E-04): one RFI
+  const what = (q) => new Set([...askWords(q)].filter(w => !/\d/.test(w) && w.length > 2)); const wa = what(a), wb = what(b); let common = 0; for (const w of wa) if (wb.has(w)) common++;
+  return common >= 2 || (common >= 1 && shared.length >= 2); }
+const tagsIn = (q) => new Set((String(q || '').toUpperCase().match(/\b[A-Z]{1,5}(?:-[A-Z]{1,3}){0,3}-\d{2,4}\b/g) || []));
 // what the client was asked for has turned up (on file, or sent): the RFI closes itself
 function closeRfisFor(id, need, where = '') {
   const d = load(id); let n = 0; const want = String(need || '').trim(); if (!want) return 0;

@@ -145,7 +145,7 @@ t('RFIs: what came with the email and our own questions are not asked; the regis
   const qs = desk.load(j3.id).rfis.map(r => r.q);
   assert.deepStrictEqual(qs, ['Please send: Fault level at the new LVAC board', 'Cable route lengths (if not on C02)'], JSON.stringify(qs));
   assert.ok(desk.load(j3.id).notAsked.length >= 5, 'what was left out is kept on record');
-  desk.addInputs(j3.id, { questions: ['Area code for Atomax numbering'] });   // Tom raising it himself: raised as he wrote it
+  desk.addInputs(j3.id, { questions: ['Area code for Atomax numbering'], fromEmail: 'Tom' });   // Tom raising it himself: raised as he wrote it
   assert.ok(desk.load(j3.id).rfis.some(r => /area code/i.test(r.q)));
   const regRow = data().jobs.find(x => x.id === j3.id).drawings.find(r => /RFI register/i.test(r.title)); assert.ok(/^TBC-/.test(regRow.no), 'starts on a TBC number: ' + regRow.no);
   const file = await desk.writeRfiRegister(j3.id, {}); assert.ok(file && /^X021226-/.test(path.basename(file)), 'numbered for the job: ' + file);

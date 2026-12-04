@@ -44,6 +44,9 @@ Existing jobs: the list of Atomax's jobs (its project folders) is given below th
 Client comments and changes: if the email returns comments on issued drawings or documents (a comment sheet, a marked-up PDF, "please address the following") OR asks for changes to drawings / documents Atomax has already made, even informally ("can you change F3 to 125A on the SLD", "the generator is now 600kVA"), set "commentReturn": true, list every comment under "comments" (document number, or its title when no number is given, e.g. "SLD"; the comment or change as written; who made it) and make one task per document for the agent who changes it (drawings: "dex", schedules and registers: "excel", documents: "documents" or "word").
 Deliverables: list what Atomax is being asked to produce under "deliverables" (e.g. {"type":"BCD","title":"Block cable diagram - Malt RIO1","qty":2}, {"type":"cable schedule","title":"Cable schedule","qty":1}); type is one of BCD, cable schedule, SLD, earthing, loop, layout, document, other.
 Inputs: list every input document the client sent or refers to under "inputs" with its revision as written, and under "missingInputs" what is needed to do the work properly but has not been sent (e.g. instrument index, IO list, cable datasheets, latest tag list, panel GA).
+Only files attached to this email (or earlier in the thread) have been sent: a standard or client specification the email only names (BS 7671, the client's electrical standard) has NOT been sent; if it is needed, it goes under "missingInputs".
+Check the attached schedules against each other and against the scope (load list against cable schedule: the board each load is fed from, ratings, sizes, tags). Every disagreement is a client question naming both documents and both values, e.g. "AC-501 is fed from MCC-02 on load list HPE-2291-E-LL-001 P2 but from MCC-01 on cable schedule HPE-2291-E-CS-001 P1: which is right?".
+Client questions are only things the client must answer. Never ask the client about Atomax's own business: our drawing numbers or revision codes, how many sheets a drawing has, layouts, title blocks, fees, orders or programme. The fee proposal itself is a "documents" task, never a deliverable.
 A revision, reissue or update of a drawing Atomax has already made ("please revise and reissue as P02", comments on P01) is NOT a new deliverable: list nothing under deliverables for it, its changes go under comments against that drawing's number. Only list real asks from the email. Do not invent work. Copy site names, job numbers, drawing numbers, ratings and dates exactly as written.
 Also work out, from the whole thread:
 - who is who: the client asking, anyone the quote or work is for or must go to, the Atomax person forwarding and what they want.
@@ -73,7 +76,7 @@ Work out the DELIVERABLES REGISTER: every drawing, schedule, calculation and doc
 - type: SLD, BCD, earthing, loop, layout, cable schedule, schedule (any other schedule: load, I/O, actuator, label, PDB, telemetry), calculation, document, other.
 - "inputs": every client document, drawing, standard or record Atomax needs or has been given, with its revision as written; "missingInputs": what is needed but not seen.
 - "facts": the job's key facts as written (end client, intermediate client, references such as enquiry / order / UU numbers, site, design stages, standards).
-Do not invent deliverables; if a document lists them, use that list. Plain British English.
+Do not invent deliverables; if a document lists them, use that list. The fee proposal or quotation for the job is not a deliverable. Only documents actually given to you count as inputs received; a standard the scope only names goes under missingInputs if it is needed. Plain British English.
 Reply with JSON only, no markdown:
 {"summary":"three lines: the job, who it is for, what Atomax produces","facts":[{"name":"...","value":"..."}],
 "deliverables":[{"type":"SLD|BCD|earthing|loop|layout|cable schedule|schedule|calculation|document|other","title":"...","qty":1,"discipline":"E&I|piping|mechanical|structural|process|general","source":"document and section it comes from"}],
@@ -363,7 +366,7 @@ function register({ ipcMain, dialog, shell, getWin, userDir, claudeFull, checker
     const rows = (out.deliverables || []).filter(d => d && d.title).map(d => ({ type: d.type || 'document', title: d.title, qty: d.qty || 1, discipline: d.discipline || '', source: d.source || '' }));
     let added = 0; try { added = (desk.addDeliverables(jobId, rows, { source: 'scope' }) || []).length; } catch {}
     try { desk.tidyRows(jobId); } catch {}
-    try { desk.addInputs(jobId, { inputs: out.inputs || [], missing: out.missingInputs || [], questions: [] }); } catch {}
+    try { desk.addInputs(jobId, { inputs: out.inputs || [], missing: out.missingInputs || [], questions: [], fromEmail: 'the scope documents' }); } catch {}
     try { await desk.writeRfiRegister(jobId, { templateDir: BIZ.projects.templateDir() }); } catch {}
     try { desk.setScopeNotes && desk.setScopeNotes(jobId, { summary: out.summary || '', facts: out.facts || [], byOthers: out.byOthers || [], conflicts: out.conflicts || [], from: files.map(f => f.name) }); } catch {}
     BIZ.log({ who: 'Eli', action: `Read the scope documents: ${rows.length} deliverable(s) listed, ${added} added${(out.conflicts || []).length ? `, ${out.conflicts.length} point(s) where the documents disagree` : ''}`, jobId, detail: files.map(f => f.name).join(', ') });
@@ -441,7 +444,7 @@ function register({ ipcMain, dialog, shell, getWin, userDir, claudeFull, checker
     try { desk.checkRegister(job.id, checker); } catch {}   // the register's numbers first, so the email's deliverables land on the rows that exist
     if (e.matchedJob !== job.id) { try { await matchFolder(job, e); } catch {} }   // filed on a job other than the one it was read against: match that job's folder
     for (const f of e.foundInputs || []) { e.inputs = [...(e.inputs || []), { name: f.need, rev: '', what: 'already in the job folder: ' + f.files.join(', ') }]; try { desk.closeRfisFor(job.id, f.need, f.files.join(', ')); } catch {} }   // an RFI raised for it earlier closes itself
-    try { r.deliverables = (desk.addDeliverables(job.id, (e.deliverables || []).filter(mine), { commentReturn: !!e.commentReturn }) || []).length; } catch {}
+    try { r.deliverables = (desk.addDeliverables(job.id, (e.deliverables || []).filter(mine), { commentReturn: !!e.commentReturn, clientFiles: [...(e.originals || []), ...(e.attachments || []).map(x => x.name)] }) || []).length; } catch {}
     try { desk.tidyRows(job.id); } catch {}
     try { desk.addInputs(job.id, { inputs: e.inputs || [], missing: e.missingInputs || [], questions: e.clientQuestions || [], fromEmail: e.subject || e.from || 'the email', received: [...(e.originals || []), ...(e.attachments || []).map(x => x.name)] }); } catch {}
     try { r.rfiRegister = await desk.writeRfiRegister(job.id, { templateDir: BIZ.projects.templateDir() }); } catch (err) { BIZ.log({ who: 'Eli', action: 'Could not write the RFI register: ' + String(err.message || err), jobId: job.id }); }   // the questions go on the house RFI register in the job folder
@@ -501,7 +504,7 @@ function register({ ipcMain, dialog, shell, getWin, userDir, claudeFull, checker
     if (!e.desk[job.id]) {
       const desk = require('./jobdesk'), r = {};
       try { r.register = desk.checkRegister(job.id, checker); } catch (err) { r.register = { error: err.message }; }
-      try { r.deliverables = desk.addDeliverables(job.id, e.deliverables || []); } catch {}
+      try { r.deliverables = desk.addDeliverables(job.id, e.deliverables || [], { clientFiles: [...(e.originals || []), ...(e.attachments || []).map(x => x.name)] }); } catch {}
       try { desk.addInputs(job.id, { inputs: e.inputs || [], missing: e.missingInputs || [], questions: e.clientQuestions || [], fromEmail: e.subject || e.from || 'the email', received: [...(e.originals || []), ...(e.attachments || []).map(x => x.name)] }); r.rfis = (e.missingInputs || []).length + (e.clientQuestions || []).length; } catch {}
       if (e.commentReturn && e.comments.length) { try { r.comments = desk.addComments(job.id, e.comments, e.subject || e.from).length; } catch {} }
       e.desk[job.id] = r;
