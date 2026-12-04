@@ -249,7 +249,7 @@ ${AN.GUIDE}`;
           const num = (row && row.no) || thread.docNumber || (job ? biz.nextDocNumber(d, job) : 'TBC'); thread.docNumber = num;
           const rev = (row && row.rev) || 'P01', pp = (row && row.people) || {};
           const cfg = biz.docConfig({ kind: 'report', job: j, docNumber: num, revision: rev, drafted: spec, prepared: pp.drawn || prepared, checked: pp.checked || '', approved: pp.approved || '', description: row ? 'Preliminary - issued for comment' : 'Draft for review' }); cfg.logoPath = LOGO;
-          let file = !draftDir && thread.lastFile && fs.existsSync(thread.lastFile) ? thread.lastFile : fileFor(job && job.id, row ? `${num} ${rev} ${row.title || spec.documentTitle || 'Document'}` : `${num !== 'TBC' ? num + ' ' : ''}${spec.documentTitle || 'Document'} P01 DRAFT`, '.docx');
+          let file = !draftDir && thread.lastFile && fs.existsSync(thread.lastFile) ? thread.lastFile : fileFor(job && job.id, row ? `${num} ${rev} ${row.title || spec.documentTitle || 'Document'}` : `${num !== 'TBC' ? num + ' ' : ''}${spec.documentTitle || 'Document'} P01 DRAFT`, '.docx', /-08-\d{4}\b|\bcalc/i.test(`${num} ${(row && row.title) || ''} ${spec.documentTitle || ''}`) ? 'calcs' : 'documents');
           const buf = await Packer.toBuffer(buildAtomaxDoc(cfg));
           try { fs.writeFileSync(file, buf); } catch { file = fileFor(job && job.id, path.basename(file, '.docx'), '.docx'); fs.writeFileSync(file, buf); }   // open in Word: a new copy beside it
           out.path = file; out.title = spec.documentTitle || ''; out.docNumber = num; out.figures = fig;
